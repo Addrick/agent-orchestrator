@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Multiple agents work this repo
+
+Both **Claude Code** and **Antigravity (Gemini)** operate in this repository, sometimes on the same tasks. To stop instructions from drifting between tools:
+
+- **CLAUDE.md is the canonical, single source of truth.** `.agents/AGENTS.md` (the file Antigravity reads) is an **auto-generated copy** of this file, synced by the `.githooks/pre-commit` hook. **Edit CLAUDE.md only** — never edit `.agents/AGENTS.md` by hand (the hook overwrites it) and never fork tool-specific instructions.
+- Regardless of which agent you are, follow the **same** DP-ID / worktree / memory-tier discipline below, so notes and code stay consistent no matter who wrote them.
+- `ANTIGRAVITY.md` at the repo root is **not** read by anything (Antigravity uses `.agents/AGENTS.md`; `.antigravity/` is its system-state folder). It is vestigial — ignore it.
+
 ## Commands
 
 ```bash
