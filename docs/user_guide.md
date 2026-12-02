@@ -760,7 +760,10 @@ create the folder by hand:
   - `depends_on:` comma-separated ticket IDs. The ticket waits until all of them have
     passed (below).
   - `max_attempts:` overrides the default.
-  - `max_seconds:` overrides max_turn_seconds for this ticket (how long one attempt may run before it is stopped as timed_out). A value below `min_turn_seconds` (4 h) is raised to it.
+  - `max_seconds:` overrides max_turn_seconds for this ticket (how long one attempt may run before it is stopped as timed_out).
+  - `reopened:` how many times the ticket was reopened (DP-531). You don't write it:
+    stagr's `retry_codr_ticket` does. Each reopen gives the ticket one more attempt,
+    even after it ended `timed_out` or `stuck`.
 
   Any other key is an error: DERPR logs it, posts it once to codr's channel, and
   skips the ticket rather than guess. A bad `project:`, `max_attempts:` or `max_seconds:` value, or a
@@ -963,6 +966,15 @@ it stops the turn, records the attempt as `stuck`, and posts the reason to the
 channel. Running past the ticket's `max_seconds` (or `max_turn_seconds` by default)
 stops right away, records the attempt as `timed_out`, and posts the reason, with no nudge: the
 attempt is out of time. Either `stuck` or `timed_out` ends the ticket immediately with no further attempts.
+
+**Reopening a ticket (DP-531).** A ticket that failed for good (timed out, stuck,
+or out of attempts) can be reopened with stagr's `retry_codr_ticket`, which waits
+for your approval like `queue_codr_task`. The ticket gets one more attempt in the
+same session, worktree and branch, so codr carries on from its own commits rather
+than starting over as a new ticket would. The prompt tells codr the ticket was
+reopened and to finish what is left. stagr can give the reopen a longer
+`max_seconds` when time ran out. It refuses a ticket that passed or still has
+attempts left, and stagr is woken again when the reopened ticket ends.
 
 A stall that is the model server's, not codr's, does not count (DP-518): while
 opencode is retrying a failed request, or while codr's turn is waiting on the model
@@ -1185,7 +1197,8 @@ only thing that talks to both:
   next ticket if you agreed one; after a failure, find out why (codr's box is
   free by then) and, when the fix stays inside the work you already agreed (its
   own check was wrong, or the same scope needs another go), queue the corrected
-  ticket; it reports and waits for you only when the next step needs your
+  ticket, or, when the ticket timed out or was stuck with the work nearly done,
+  reopen it with `retry_codr_ticket` (DP-531); it reports and waits for you only when the next step needs your
   decision (changing the scope, dropping the work, something it cannot fix).
   With `queue_codr_task` under ask, that corrected ticket still parks for your
   approval. A
@@ -2075,6 +2088,7 @@ approval: [Preparing codr's work](#preparing-codrs-work-stagr-the-setup-box-and-
 | `copy_to_codr` | no | Copy a setup-box file or folder to a new path in codr's workspace (`.git` left behind unless `keep_git`) |
 | `copy_from_codr` | ask: yes · allow: no | Copy a file or folder from codr's workspace to a new path on the setup box (same `.git` rule) |
 | `queue_codr_task` | ask: yes · allow: no | Queue a planned codr ticket (title, project, depends_on, spec, plan, packages, check, max_attempts, max_seconds); DERPR gives it the next `CD-NNN` and the reply names it. stagr is woken with the ticket's final outcome (DP-493) |
+| `retry_codr_ticket` | ask: yes · allow: no | Reopen a ticket that failed for good for one more attempt in the same session and branch, optionally with a new max_seconds (DP-531). stagr is woken when it ends again |
 
 **Reading and editing files (DP-516).** The two `*_read_file` / `*_edit_file`
 pairs give stagr a reviewable way to change a file instead of a `sed` or heredoc
@@ -2093,7 +2107,7 @@ allowlists, open connections, proxy log) and `set_sandbox_net` (flip any
 switch of either box; the operator's click is the approval).
 
 **ask or allow (DP-496, DP-497).** stagr ships with `copy_from_codr`,
-`queue_codr_task`, `request_network` and `request_web_access` under **ask**:
+`queue_codr_task`, `retry_codr_ticket`, `request_network` and `request_web_access` under **ask**:
 each call waits for your approval. Set one to **allow** in the Inspector's
 Tools tab (or with `set tool_policy`) and stagr runs it straight away, with no
 prompt — the same rule as every other tool ([Allow vs ask](#allow-vs-ask)).
