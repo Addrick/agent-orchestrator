@@ -57,7 +57,10 @@ from src.engine.providers.local import REQUESTER_HEADER, requester_header
 from src.generation_events import DoneEvent, ErrorEvent, PendingConfirmationEvent
 # The ticket format's one home, shared with its writer, stagr's
 # `queue_codr_task` (DP-489); `src.stagr` sits below `src.agents`.
-from src.stagr.codr_ticket import ATTEMPT_ACTION, HEADER_KEYS, PROJECT_RE, attempt_context, parse_header, parse_positive_int
+from src.stagr.codr_ticket import (
+    ATTEMPT_ACTION, DEFAULT_MAX_ATTEMPTS, HEADER_KEYS, PROJECT_RE, attempt_context, parse_header, parse_positive_int,
+    ticket_failed,
+)
 from src.agents.codr_transcript import TranscriptMirror
 from src.engine.providers.opencode import (
     AUTO_FIELD, OpencodeClient, auth_headers, current_turn_start,
@@ -99,7 +102,7 @@ _POOL_HEADER_TIMEOUT_MS = 30 * 60 * 1000
 
 DEFAULTS: Dict[str, Any] = {
     "persona": "codr",
-    "max_attempts": 3,
+    "max_attempts": DEFAULT_MAX_ATTEMPTS,
     "max_turn_seconds": 604800,
     "stall_seconds": 900,
     "max_outage_seconds": 7200,     # DP-518: a model server outage longer than this ends the ticket
@@ -125,6 +128,12 @@ class CodrTask:
     project: str = ""
     depends_on: Tuple[str, ...] = ()
     max_seconds: Optional[int] = None
+    # DP-531: how many times stagr reopened it (`retry_codr_ticket`); each adds an attempt.
+    reopened: int = 0
+
+    @property
+    def attempts_allowed(self) -> int:
+        return self.max_attempts + self.reopened
 
     @property
     def project_name(self) -> str:
@@ -173,6 +182,8 @@ def _ticket_fields(ticket_id: str, header: Dict[str, str], default_attempts: int
     }
     if "max_seconds" in header:
         fields["max_seconds"] = parse_positive_int(header["max_seconds"], "`max_seconds:`")
+    if "reopened" in header:
+        fields["reopened"] = parse_positive_int(header["reopened"], "`reopened:`")
     project = header.get("project", "") or default_project(ticket_id)
     if not PROJECT_RE.fullmatch(project):
         raise ValueError(f"project name {project!r} must be lowercase letters, digits and '-'")
@@ -240,8 +251,8 @@ REMOVED = "removed"
 FINAL_STATES = (PASSED, FAILED, BLOCKED, REMOVED)
 
 
-def _task_failed(done: List[str], max_attempts: int) -> bool:
-    return "pass" not in done and (len(done) >= max_attempts or any(o != "fail" for o in done))
+def _task_failed(done: List[str], max_attempts: int, reopened: int = 0) -> bool:
+    return ticket_failed(done, max_attempts, reopened)
 
 
 def _dep_state(dep: str, path: Tuple[str, ...], by_id: Dict[str, CodrTask],
@@ -278,7 +289,7 @@ def queue_states(tasks: List[CodrTask], outcomes: Dict[str, List[str]]) -> Dict[
             done = outcomes.get(tid, [])
             if "pass" in done:
                 states[tid] = (PASSED, "")
-            elif _task_failed(done, by_id[tid].max_attempts):
+            elif _task_failed(done, by_id[tid].max_attempts, by_id[tid].reopened):
                 states[tid] = (FAILED, "")
             else:
                 found = [_dep_state(dep, path, by_id, outcomes, state) for dep in by_id[tid].depends_on]
@@ -800,7 +811,9 @@ _WAKE_INSTRUCTION = {
              "went wrong from the last check output or reason; codr's box is free now, so look at the "
              "worktree when the output is not enough. If the fix stays inside the work this "
              "conversation already agreed (your check was wrong, or the same scope needs another go), "
-             "queue the corrected ticket with queue_codr_task now. Report and wait for Adam only when "
+             "queue the corrected ticket with queue_codr_task now. If it timed out or was stuck and its "
+             "worktree shows the work nearly done, reopen it with retry_codr_ticket instead (a longer "
+             "max_seconds if time ran out): codr carries on from its own commits. Report and wait for Adam only when "
              "the next step needs his decision: changing the scope, dropping the work, or something "
              "you cannot fix. Do not queue a NEW ticket that builds on this one."),
     BLOCKED: ("codr's ticket will never start: a ticket it depends on failed for good or is blocked. "
@@ -1322,7 +1335,7 @@ class CodrAgent(Agent):
         the ticket's session only) holds the memory files it carries."""
         title = f" {task.title}" if task.title else ""
         lines = [
-            f"[Ticket `{task.id}`{title}, attempt {attempt} of {task.max_attempts}, "
+            f"[Ticket `{task.id}`{title}, attempt {attempt} of {task.attempts_allowed}, "
             f"project `{task.project_name}`, started by DERPR's task queue]",
             "",
             task.text,
@@ -1353,6 +1366,11 @@ class CodrAgent(Agent):
         except ValueError:
             detail = {}
         lines = ["", f"The previous attempt ended `{previous.get('outcome')}`."]
+        if task.reopened and previous.get("outcome") != "fail":
+            # DP-531: only a reopen lets a ticket go on after such an ending.
+            lines.append(f"stagr reopened this ticket for another attempt. Your branch `{task.branch}` and "
+                         f"its commits are as you left them: read `git log` and `memory/tickets/{task.id}.md`, "
+                         "finish what is left rather than starting over, then report and end your turn.")
         if detail.get("reason"):
             lines.append(f"Reason: {detail['reason']}")
         if detail.get("merge_conflict"):
@@ -1694,7 +1712,7 @@ class CodrAgent(Agent):
             action_payload={"task": task_id, "attempt": auto.get("attempt")},
             contexts=[("task", task_id)])
         self._finalize_action(action_id, outcome, self._fit_payload(detail))
-        total = task.max_attempts if task else "?"
+        total = task.attempts_allowed if task else "?"
         title = f" ({task.title})" if task and task.title else ""
         line = (f"codr task `{task_id}`{title} attempt {auto.get('attempt')}/{total}: **{outcome.upper()}** "
                 f"({seconds // 60} min)")

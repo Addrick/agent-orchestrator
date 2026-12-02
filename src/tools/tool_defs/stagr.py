@@ -357,4 +357,35 @@ STAGR_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "is_write": True,
+        "service_binding": "stagr",
+        "capabilities": _caps(),
+        "function": {
+            "name": "retry_codr_ticket",
+            "description": (
+                "Reopen a codr ticket that failed for good, for one more attempt in the same ticket: "
+                "same session, same worktree and branch, so codr carries on from its own commits "
+                "instead of starting over as a new ticket would. Use it when the ticket timed out or "
+                "was stuck with the work nearly done (look at its worktree first), or used up its "
+                "attempts on a fault codr can fix; queue a new ticket instead when the spec or check "
+                "itself must change. Needs Adam's approval (unless he set it to allow). To tell codr "
+                "something for the retry, write it into memory/tickets/<ticket>.md on its box first. "
+                "You are re-invoked here with the ticket's result when it ends again."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticket": {"type": "string", "description": "The ticket ID, e.g. CD-070."},
+                    "max_seconds": {
+                        "type": "integer",
+                        "description": "A new time limit for its attempts, in seconds, when the last one "
+                                       "ran out of time. Leave out to keep the current limit.",
+                    },
+                },
+                "required": ["ticket"],
+            },
+        },
+    },
 ]
