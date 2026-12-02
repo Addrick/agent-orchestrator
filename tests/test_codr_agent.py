@@ -799,7 +799,7 @@ async def test_a_bad_header_is_posted_once_and_the_queue_moves_on(fake, tmp_path
     await agent.deploy()                                       # 02-b attempt 2 starts
     notices = [b for _, _, b in router.sent if "01-a" in b]
     assert notices == ["codr ticket `01-a`: skipped: unknown header key(s): priority "
-                       "(known: title, project, depends_on, max_attempts, max_seconds)"]
+                       "(known: title, project, depends_on, max_attempts, max_seconds, reopened)"]
 
 
 async def test_a_ticket_whose_dependency_failed_is_blocked_posted_once_and_never_started(fake, tmp_path):
@@ -1049,6 +1049,42 @@ def test_max_seconds_single_line_legacy_header(tmp_path):
     assert errors == {}
     assert tasks[0].max_seconds == 10
     assert tasks[0].text == "Build it."
+
+
+def test_a_reopen_forgives_one_ending_and_adds_one_attempt():
+    """DP-531: `reopened: N` in the header (stagr's retry_codr_ticket)."""
+    assert not codr_agent._task_failed(["timed_out"], 3, 1)
+    assert codr_agent._task_failed(["timed_out", "stuck"], 3, 1)
+    assert not codr_agent._task_failed(["timed_out", "stuck"], 3, 2)
+    assert not codr_agent._task_failed(["fail", "fail"], 2, 1)
+    assert codr_agent._task_failed(["fail", "fail", "fail"], 2, 1)
+    assert not codr_agent._task_failed(["timed_out", "pass"], 1, 1)
+
+
+async def test_a_reopened_ticket_carries_on_in_its_session(fake, tmp_path):
+    """DP-531: after a timeout, a reopen starts one more attempt in the same
+    ticket session, and its prompt says the branch's work is kept."""
+    _task(tmp_path, "01-a", text="max_seconds: 10\n\nBuild it.")
+    fake.shell_output = _shell()
+    agent, router = _agent(tmp_path, max_turn_seconds=604800)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    _tool_step(fake, sid)
+    agent._auto_part(_auto_messages(fake, sid)[0])["metadata"][AUTO]["started"] = time.time() - 15
+    await agent.deploy()
+    assert agent.memory_manager.rows[0]["outcome"] == "timed_out"
+    await agent.deploy()
+    assert len(_auto_messages(fake, sid)) == 1          # failed for good: nothing starts
+
+    task_md = tmp_path / "01-a" / "TASK.md"
+    task_md.write_text("max_seconds: 10\nreopened: 1\n\nBuild it.", encoding="utf-8")
+    await agent.deploy()
+    starts = _auto_messages(fake, sid)
+    assert len(starts) == 2
+    meta = starts[1]["parts"][0]["metadata"][AUTO]
+    assert meta["attempt"] == 2
+    text = starts[1]["parts"][0]["text"]
+    assert "attempt 2 of 4" in text and "reopened this ticket" in text and "`ticket/01-a`" in text
 
 
 def test_task_failed_helper_is_standalone_safe():

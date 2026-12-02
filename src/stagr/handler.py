@@ -66,8 +66,8 @@ from src.deferral_kinds import DEFERRAL_KIND_CODR_IDLE, DEFERRAL_KIND_CODR_TICKE
 from src.llm_errors import LLMCommunicationError
 from src.proxmox.ssh import SSHRunner
 from src.stagr.codr_ticket import (
-    ATTEMPT_ACTION, CODR_AGENT_NAME, PROJECT_RE, attempt_context, parse_positive_int,
-    render_task_md, ticket_id, ticket_number,
+    ATTEMPT_ACTION, CODR_AGENT_NAME, DEFAULT_MAX_ATTEMPTS, PROJECT_RE, attempt_context, parse_header,
+    parse_positive_int, render_task_md, set_header, ticket_failed, ticket_id, ticket_number,
 )
 from src.stagr.net import BOXES, ZONES, SandboxNet, normalize_host
 
@@ -369,6 +369,7 @@ class StagrToolHandler:
         manager.register("copy_to_codr", self._copy_to_codr)
         manager.register("copy_from_codr", self._copy_from_codr)
         manager.register("queue_codr_task", self._queue_codr_task, enricher=self._queue_preview)
+        manager.register("retry_codr_ticket", self._retry_codr_ticket, enricher=self._retry_preview)
 
     # -- clients ---------------------------------------------------------------
 
@@ -750,6 +751,80 @@ class StagrToolHandler:
                 names.add(context[len(prefix):])
                 highest = max(highest, ticket_number(context[len(prefix):]) or 0)
         return highest, names
+
+    # -- reopening a ticket (DP-531) ----------------------------------------------
+
+    def _reopen_plan(self, ticket: Any, max_seconds: Any) -> Union[Dict[str, Any], Tuple[Path, Dict[str, str]]]:
+        """(the ticket's TASK.md, the header values a reopen sets), or why it
+        cannot be reopened. Only a ticket that failed for good can be: one
+        still open or running has attempts left, and a passed one is merged."""
+        name = str(ticket or "").strip()
+        if not TASK_NAME_RE.match(name):
+            return _error(f"ticket must be a ticket ID such as CD-070: {name!r}")
+        if self._memory is None:
+            return _error("the codr action log is not wired in, so the ticket's attempts cannot be read.")
+        task_md = global_config.CODR_TASKS_DIR / name / "TASK.md"
+        try:
+            header, _ = parse_header(task_md.read_text(encoding="utf-8"))
+            attempts = (parse_positive_int(header["max_attempts"], "`max_attempts:`")
+                        if "max_attempts" in header else DEFAULT_MAX_ATTEMPTS)
+            reopened = parse_positive_int(header["reopened"], "`reopened:`") if "reopened" in header else 0
+        except FileNotFoundError:
+            return _error(f"{name} is not in the queue.")
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            return _error(f"cannot read {name}'s TASK.md: {e}")
+        context = attempt_context(name)
+        rows = [r for r in self._memory.get_agent_actions(CODR_AGENT_NAME, limit=100000, action_type=ATTEMPT_ACTION)
+                if str(r.get("trigger_context") or "") == context]
+        outcomes = [str(r.get("outcome")) for r in reversed(rows)]
+        if "pass" in outcomes:
+            return _error(f"{name} already passed and was merged; queue a new ticket for more work.")
+        if not ticket_failed(outcomes, attempts, reopened):
+            return _error(f"{name} has not failed for good: it is queued, running or has attempts left.")
+        values = {"reopened": str(reopened + 1)}
+        if max_seconds is not None:
+            res = self._positive_int(max_seconds, "max_seconds")
+            if isinstance(res, dict):
+                return res
+            values["max_seconds"] = str(res)
+        return task_md, values
+
+    async def _retry_preview(self, ticket: Any = None, max_seconds: Any = None, **_: Any) -> Optional[str]:
+        """The approval prompt's enrichment: what the reopen will do, or why it
+        would be refused."""
+        plan = self._reopen_plan(ticket, max_seconds)
+        if isinstance(plan, dict):
+            return f"⚠️ will be refused: {plan['message']}"
+        limit = f", max_seconds {plan[1]['max_seconds']}" if "max_seconds" in plan[1] else ""
+        return f"reopen {str(ticket).strip()} for one more attempt (reopen #{plan[1]['reopened']}{limit})"
+
+    async def _retry_codr_ticket(self, ticket: Any = None, max_seconds: Any = None) -> Dict[str, Any]:
+        """Runs once the operator approved it, or unprompted when stagr's tool
+        policy allows it. The reopen is a header line in the ticket's own
+        TASK.md (`reopened: N`, read by `ticket_failed`), so the queue needs
+        no second store and a restart keeps it."""
+        with _QUEUE_LOCK:
+            plan = self._reopen_plan(ticket, max_seconds)
+            if isinstance(plan, dict):
+                return plan
+            task_md, values = plan
+            try:
+                text = set_header(task_md.read_text(encoding="utf-8"), values)
+                tmp = task_md.with_name(f".TASK.md.{uuid.uuid4().hex[:8]}")
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(task_md)
+            except (OSError, ValueError) as e:
+                return _error(f"could not reopen the ticket: {e}")
+        name = task_md.parent.name
+        logger.info("stagr: reopened codr ticket %s (%s)", name, values)
+        result: Dict[str, Any] = {"status": "ok", "reopened": name}
+        if "max_seconds" in values:
+            result["max_seconds"] = int(values["max_seconds"])
+        result["note"] = (f"{name} gets one more attempt when codr is idle, in the same session and worktree. "
+                          "You will be re-invoked here with its result when it ends.")
+        # The same deferral `queue_codr_task` declares: the codr agent wakes
+        # this conversation when the ticket reaches a final state again.
+        return declare_deferral(result, DEFERRAL_KIND_CODR_TICKET, name)
 
     @staticmethod
     def _depends_on(value: Any) -> List[str]:

@@ -8,6 +8,7 @@ stagr's `queue_codr_task` writes a ticket's TASK.md; the codr agent's
     depends_on: CD-001, CD-004
     max_attempts: 3
     max_seconds: 3600
+    reopened: 1
 
     ## Spec
     ...
@@ -17,8 +18,10 @@ stagr's `queue_codr_task` writes a ticket's TASK.md; the codr agent's
     ...
 
 The header is `key: value` lines, ended by the first blank line; codr never
-sees it. `depends_on`, `max_attempts` and `max_seconds` are optional. The body is the ticket
-text codr reads.
+sees it. `depends_on`, `max_attempts`, `max_seconds` and `reopened` are optional. The body
+is the ticket text codr reads. `reopened` is not written at queueing: stagr's
+`retry_codr_ticket` sets it (DP-531), and each one is a grant of one more attempt
+that a `timed_out` or `stuck` ending no longer forbids (`ticket_failed`).
 
 Ticket IDs are `CD-NNN` (three digits or more), allocated by DERPR and never
 reused: the next ID is one past the highest seen in the queue folder
@@ -34,16 +37,39 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 TICKET_PREFIX = "CD"
 TICKET_ID_RE = re.compile(rf"^{TICKET_PREFIX}-(\d{{3,}})$")
 PROJECT_RE = re.compile(r"^[a-z0-9-]+$")
-HEADER_KEYS = ("title", "project", "depends_on", "max_attempts", "max_seconds")
+HEADER_KEYS = ("title", "project", "depends_on", "max_attempts", "max_seconds", "reopened")
 SECTIONS = ("Spec", "Plan", "Packages")
 
 CODR_AGENT_NAME = "codr"
 ATTEMPT_ACTION = "task_attempt"
+# The codr agent's `max_attempts` default, for a ticket whose header sets none.
+DEFAULT_MAX_ATTEMPTS = 3
+
+
+def ticket_failed(outcomes: List[str], max_attempts: int, reopened: int = 0) -> bool:
+    """Whether a ticket with these recorded attempt outcomes (oldest first)
+    has failed for good. Never once it passed. Otherwise it fails when its
+    attempts are used up, or when an attempt ended in anything but `fail`
+    (timed_out, stuck, ...), which is not retried. Each reopen (DP-531) adds
+    one attempt and forgives one such ending."""
+    if "pass" in outcomes:
+        return False
+    hard = sum(1 for o in outcomes if o != "fail")
+    return len(outcomes) >= max_attempts + reopened or hard > reopened
+
+
+def set_header(text: str, values: Dict[str, str]) -> str:
+    """TASK.md with `values` set in its header: an existing key keeps its
+    line's place, a new one is added at the end. Raises ValueError on a
+    malformed header (`parse_header`)."""
+    header, body = parse_header(text)
+    header = {**header, **values}
+    return "\n".join(f"{k}: {v}" for k, v in header.items()) + "\n\n" + body
 
 
 def parse_positive_int(value: Any, label: str) -> int:
