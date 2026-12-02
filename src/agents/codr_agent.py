@@ -104,6 +104,10 @@ DEFAULTS: Dict[str, Any] = {
     "persona": "codr",
     "max_attempts": DEFAULT_MAX_ATTEMPTS,
     "max_turn_seconds": 604800,
+    # DP-530: a ticket's max_seconds can raise the limit but not cut it below this.
+    # stagr set 35-60 min, and a third of attempts ended timed_out, often with the
+    # work already committed (an overrun ends the ticket and skips the check).
+    "min_turn_seconds": 14400,
     "stall_seconds": 900,
     "max_outage_seconds": 7200,     # DP-518: a model server outage longer than this ends the ticket
     "max_reply_retry_seconds": 86400,   # DP-518: how long an owed stagr reply is asked for again
@@ -1455,7 +1459,8 @@ class CodrAgent(Agent):
     def _stuck_reason(self, turn: List[Dict[str, Any]], auto: Dict[str, Any]) -> Tuple[Optional[str], bool]:
         """(reason, nudgeable). An overrun is never nudged: the attempt is out of time."""
         raw_limit = auto.get("max_seconds")
-        limit = raw_limit if raw_limit is not None else self.cfg["max_turn_seconds"]
+        limit = (self.cfg["max_turn_seconds"] if raw_limit is None
+                 else max(raw_limit, self.cfg["min_turn_seconds"]))
         started = auto.get("started")
         started_ts = time.time() if started is None else float(started)
         # DP-518: time the model server was down does not count (`_outage`).
