@@ -760,7 +760,7 @@ create the folder by hand:
   - `depends_on:` comma-separated ticket IDs. The ticket waits until all of them have
     passed (below).
   - `max_attempts:` overrides the default.
-  - `max_seconds:` overrides max_turn_seconds for this ticket (how long one attempt may run before it is stopped as timed_out).
+  - `max_seconds:` overrides max_turn_seconds for this ticket (how long one attempt may run before it is stopped as timed_out). A value below `min_turn_seconds` (4 h) is raised to it.
 
   Any other key is an error: DERPR logs it, posts it once to codr's channel, and
   skips the ticket rather than guess. A bad `project:`, `max_attempts:` or `max_seconds:` value, or a
@@ -1027,7 +1027,7 @@ Settings, per instance in `agents.json` under `codr`:
   is posted (logged instead).
 - `persona` (default `codr`): which opencode persona the agent drives.
 - `max_attempts` (default `3`) per task.
-- `max_turn_seconds` (default `604800`, one week; default per-attempt limit when a ticket sets no `max_seconds:`), `stall_seconds` (default `900`).
+- `max_turn_seconds` (default `604800`, one week; default per-attempt limit when a ticket sets no `max_seconds:`), `min_turn_seconds` (default `14400`, 4 h; the shortest limit a ticket's `max_seconds:` can set), `stall_seconds` (default `900`).
 - `max_outage_seconds` (default `7200`): how long an attempt waits for the model server to answer again before it ends `outage_timeout` (DP-518).
 - `max_reply_retry_seconds` (default `86400`): how long stagr's reply about a ticket or about codr being free is asked for again while it keeps failing (DP-518). Tries back off from 30 s to every 10 minutes; a derpr restart starts the period again.
 - `check_timeout_seconds` (default `600`): how long one task's check may run.
