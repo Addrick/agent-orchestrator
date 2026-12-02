@@ -1026,7 +1026,7 @@ async def test_task_max_seconds_overrides_agent_config(fake, tmp_path):
     assert tasks[1].max_seconds is None
 
     fake.shell_output = _shell()
-    agent, router = _agent(tmp_path, max_turn_seconds=604800)
+    agent, router = _agent(tmp_path, max_turn_seconds=604800, min_turn_seconds=0)
     await agent.deploy()
     sid = _session(fake, "01-a")
     _tool_step(fake, sid)
@@ -1040,6 +1040,26 @@ async def test_task_max_seconds_overrides_agent_config(fake, tmp_path):
     await agent.deploy()
     assert agent.memory_manager.rows[0]["outcome"] == "timed_out"
     assert "ran past 10 s" in router.sent[-1][2]
+
+
+async def test_task_max_seconds_below_the_floor_is_raised(fake, tmp_path):
+    """DP-530: a ticket's max_seconds cannot cut an attempt below min_turn_seconds."""
+    _task(tmp_path, "01-a", text="max_seconds: 10\n\nBuild it.")
+    fake.shell_output = _shell()
+    agent, router = _agent(tmp_path, max_turn_seconds=604800, min_turn_seconds=100)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    _tool_step(fake, sid)
+    auto_part = agent._auto_part(_auto_messages(fake, sid)[0])
+
+    auto_part["metadata"][AUTO]["started"] = time.time() - 50     # past 10, under the floor
+    await agent.deploy()
+    assert agent.memory_manager.rows == []
+
+    auto_part["metadata"][AUTO]["started"] = time.time() - 150    # past the floor
+    await agent.deploy()
+    assert agent.memory_manager.rows[0]["outcome"] == "timed_out"
+    assert "ran past 100 s" in router.sent[-1][2]
 
 
 def test_max_seconds_single_line_legacy_header(tmp_path):
