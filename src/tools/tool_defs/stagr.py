@@ -350,7 +350,7 @@ STAGR_TOOLS: List[Dict[str, Any]] = [
                     "max_attempts": {"type": "integer", "description": "Attempts before it counts as failed. Default 3."},
                     "max_seconds": {
                         "type": "integer",
-                        "description": "Seconds an attempt may run before it is stopped as timed_out (ending the ticket). Overrides the default attempt time limit.",
+                        "description": "Seconds an attempt may run before it is stopped as timed_out (ending the ticket). Usually leave it out: the default limit is generous and the stall and loop guards stop a hung attempt. Values below the agent's floor (4 h by default) are raised to it.",
                     },
                 },
                 "required": ["title", "project", "spec", "plan", "packages", "check_sh"],
