@@ -4,14 +4,19 @@ Everything that wants "the local model" talks to `10.0.0.70:5001` on CT100: derp
 subagents. User-facing behaviour: `docs/user_guide.md`, "More than one server behind `:5001`".
 
 ```
-:5001 inference-router ─┬─ r9700: 127.0.0.1:5006 r9700-proxy (nginx) ─ CT101 .72, CT102 .73 backup
+:5001 inference-router ─┬─ r9700: 127.0.0.1:5006 r9700-proxy (nginx) ─ CT101 .72, CT102 .73 / CT103 .78 backups
                         └─ dt21:  10.0.0.69:5001 Strata, on demand
 ```
 
 | File | On CT100 at | What it is |
 |---|---|---|
 | `inference_router.py` | `/opt/configs/derpr/inference_router.py` | The router, standard library only. |
-| `r9700-lb.conf` | `/opt/configs/derpr/r9700-lb.conf` | CT101/CT102 failover for the one R9700. Unchanged job, now behind the router on loopback. |
+| `r9700-lb.conf` | `/opt/configs/derpr/r9700-lb.conf` | CT101/CT102/CT103 failover for the one R9700. Unchanged job, now behind the router on loopback. CT103 (DP-533) runs Radiance in docker, the R9700 default since 2026-12-04. |
+
+**Radiance (CT103) is not Strata to the router.** Its `/metrics` has no `engine` block, so the R9700
+takes no Hindsight background jobs while CT103 serves (admission below needs Strata). Radiance also
+routes on the request's `model` id and 404s an unknown one, so its config lists `local` (what derpr and
+codr send) as an alias.
 
 ## Why not nginx
 
@@ -19,7 +24,7 @@ Strata runs one request at a time and keeps a conversation's cache on the box th
 `hash` sticks to the cache but sends two conversations to one box half the time, with the other box
 idle. `least_conn` spreads them, and hops every turn, re-reading a 200k-token prompt (2+ minutes)
 each time. The router needs both facts at once, and so does its anti-thrash rule, which nginx
-open source cannot express. It remains the mechanism for the CT101/CT102 failover beneath it.
+open source cannot express. It remains the mechanism for the CT101/CT102/CT103 failover beneath it.
 
 ## Rules
 
