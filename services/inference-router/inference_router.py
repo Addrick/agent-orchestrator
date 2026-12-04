@@ -9,7 +9,8 @@ not both. This router does both, using only the request's own messages, so clien
 no session header and no configuration.
 
 Background work (DP-405B): Hindsight reaches the router on a second port. A job there runs
-only on an idle Strata box with no chat for a hold-off, waits behind another job (DP-524), is
+only on an idle Strata or Radiance box (both cancel on disconnect; Radiance since DP-533) with no
+chat for a hold-off, waits behind another job (DP-524), is
 refused with a 503 when chat is in the way (its nginx pool hands it to another worker), and is preempted -- its upstream closed, which Strata
 turns into a cancel -- the moment a chat request wants the box. Its reply is held whole and
 sent on only when complete, so a cut-off job is always a 5xx, never a short 200.
@@ -22,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -52,6 +54,10 @@ BACKGROUND_SETTLE_S = 2.0
 # Sent with every background request: Strata keeps no conversation checkpoint for the call, so
 # a burst of Hindsight jobs cannot evict a parked chat (measured 2026-11-04, DP-405B).
 BACKGROUND_FIELDS = {"strata_checkpoint": False}
+# Radiance (DP-533) has no JSON /metrics: its load is two vLLM-style Prometheus gauges. Radiance
+# 2.4.1 cancels a request within 0.5 s of its client closing, stream or not (measured 2026-12-04),
+# and ignores strata_checkpoint, so it may take background work like Strata.
+RADIANCE_LOAD = re.compile(rb"^vllm:num_requests_(running|waiting)\{[^}]*\} (\S+)\s*$", re.M)
 # Who a request is for, for the portal statusline (DP-499). A client names itself in this header
 # (derpr sends the persona, codr's opencode config sends "codr"); otherwise the background
 # listener's work is Hindsight's and anything else is shown as the caller's address.
@@ -104,11 +110,13 @@ class Backend:
     last_active: float = float("-inf")  # chat only: background jobs hold no conversation
     seen: "OrderedDict[str, int]" = field(default_factory=OrderedDict)  # prefix hash -> prefix chars
     strata: bool = False  # cancels on disconnect and honours strata_checkpoint: may take background work
+    radiance: bool = False  # cancels on disconnect too (DP-533): may take background work
     background: Optional[asyncio.Event] = None  # set while a background job runs here; set() preempts it
     background_ended: float = float("-inf")
     jobs: list[Job] = field(default_factory=list)  # chat and background requests running here now
     metrics: Optional[dict[str, Any]] = None  # last /metrics sample (Strata), trimmed to STATUS_METRICS_KEYS
     perf: Optional[dict[str, Any]] = None  # last /api/extra/perf sample, for a box with no Strata metrics
+    # (on Radiance, its Prometheus load gauges in the same `idle` shape: radiance_perf)
 
     @property
     def idle(self) -> bool:
@@ -225,7 +233,8 @@ class Router:
 
     def _chat_free(self, backend: Backend, now: float) -> bool:
         """Whether chat leaves this box to background work: none in flight, and none for the hold-off."""
-        return (backend.name in self.background_names and backend.healthy and backend.strata and backend.idle
+        return (backend.name in self.background_names and backend.healthy and (backend.strata or backend.radiance)
+                and backend.idle
                 and now - backend.last_active >= self.holdoff_s)
 
     def admit_background(self, now: float) -> Optional[Backend]:
@@ -284,7 +293,7 @@ class Router:
             if backend.poll_failures >= POLL_FAILURES_DOWN:
                 backend.healthy = False
                 backend.external_busy = False
-                backend.strata = False
+                backend.strata = backend.radiance = False
                 backend.metrics = backend.perf = None
             return
         backend.poll_failures = 0
@@ -293,7 +302,8 @@ class Router:
         backend.model_status = (entry.get("status") or {}).get("value")
         backend.healthy = backend.model_status in (None, "loaded")
         backend.model = entry.get("id")
-        backend.n_ctx = (entry.get("meta") or {}).get("n_ctx")
+        backend.n_ctx = (entry.get("meta") or {}).get("n_ctx") or entry.get("max_model_len")
+        backend.radiance = entry.get("owned_by") == "radiance"
         if backend is self.primary and backend.healthy:
             self.expected_model = backend.model
         ours = (backend.inflight > 0 or backend.background is not None
@@ -318,7 +328,8 @@ class Router:
                 backend.metrics["requests"] = last[:1]  # the last completed run, for the stop/gen chips
         backend.perf = perf if not backend.strata and isinstance(perf, dict) and "idle" in perf else None
         live = (metrics or {}).get("live") or {}
-        # Strata reports its run state; kcpp has no /metrics, but its perf says idle 0 while generating.
+        # Strata reports its run state; kcpp has no /metrics, but its perf says idle 0 while generating,
+        # and so does radiance_perf.
         reported_busy = (live.get("state", "idle") not in ("idle", "unloaded")
                          or (backend.perf is not None and backend.perf.get("idle") == 0))
         backend.external_busy = not ours and reported_busy
@@ -334,7 +345,7 @@ class Router:
             "backends": [{
                 "name": b.name, "url": f"http://{b.host}:{b.port}", "healthy": b.healthy, "model": b.model,
                 "n_ctx": b.n_ctx, "inflight": b.inflight, "external_busy": b.external_busy,
-                "strata": b.strata, "background_running": b.background is not None,
+                "strata": b.strata, "radiance": b.radiance, "background_running": b.background is not None,
                 "idle_s": None if b.last_active == float("-inf") else round(now - b.last_active, 1),
                 "primary": b is self.primary,
                 # "down": cannot answer. "unloaded": answers, but its model is not loaded (lazy).
@@ -836,6 +847,25 @@ def _respond(writer: asyncio.StreamWriter, status: bytes, payload: dict[str, Any
 
 
 async def _get_json(backend: Backend, path: str) -> Optional[dict[str, Any]]:
+    body = await _get_body(backend, path)
+    try:
+        parsed = json.loads(body) if body is not None else None
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def radiance_perf(text: Optional[bytes]) -> Optional[dict[str, Any]]:
+    """Radiance's load gauges as kcpp's perf `idle` (1 = nothing running or waiting), or None."""
+    found = {kind.decode(): value for kind, value in RADIANCE_LOAD.findall(text or b"")}
+    try:
+        running, waiting = float(found["running"]), float(found.get("waiting", 0))
+    except (KeyError, ValueError):
+        return None
+    return {"idle": int(running + waiting == 0), "queue": int(waiting)}
+
+
+async def _get_body(backend: Backend, path: str) -> Optional[bytes]:
     writer = None
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(backend.host, backend.port), POLL_TIMEOUT_S)
@@ -849,8 +879,7 @@ async def _get_json(backend: Backend, path: str) -> Optional[dict[str, Any]]:
             if dechunked is None:
                 return None
             body = dechunked
-        parsed = json.loads(body)
-        return parsed if isinstance(parsed, dict) else None
+        return body
     except (OSError, ValueError, asyncio.TimeoutError):
         return None
     finally:
@@ -860,11 +889,17 @@ async def _get_json(backend: Backend, path: str) -> Optional[dict[str, Any]]:
 
 async def poll_backend(router: Router, backend: Backend) -> None:
     models = await _get_json(backend, "/v1/models")
-    metrics = await _get_json(backend, "/metrics") if models else None
-    # kcpp has no JSON /metrics; its perf counters stand in for the statusline (DP-499). A
-    # Strata box that missed one /metrics poll is still Strata: it has no perf route to ask.
-    kcpp = models and not (metrics or {}).get("engine") and not (metrics is None and backend.strata)
-    perf = await _get_json(backend, "/api/extra/perf") if kcpp else None
+    metrics: Optional[dict[str, Any]] = None
+    perf: Optional[dict[str, Any]] = None
+    if (_first_model(models) or {}).get("owned_by") == "radiance":
+        # Radiance's /metrics is Prometheus text, and it has no perf route (DP-533).
+        perf = radiance_perf(await _get_body(backend, "/metrics"))
+    elif models:
+        metrics = await _get_json(backend, "/metrics")
+        # kcpp has no JSON /metrics; its perf counters stand in for the statusline (DP-499). A
+        # Strata box that missed one /metrics poll is still Strata: it has no perf route to ask.
+        if not (metrics or {}).get("engine") and not (metrics is None and backend.strata):
+            perf = await _get_json(backend, "/api/extra/perf")
     was = backend.healthy
     router.note_poll(backend, models, metrics, perf=perf)
     if was != backend.healthy:

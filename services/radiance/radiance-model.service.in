@@ -1,0 +1,23 @@
+[Unit]
+Description=Radiance @@NAME@@ on :5001 (model @@RAD@@, config /etc/radiance/@@NAME@@.yaml, DP-533)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# DP-421's guard, the same line as koboldcpp-model.service.in and CT102's strata.service: one R9700,
+# one engine. Refuse to start while another engine (CT101's, CT102's, or a second one here) holds
+# the card. Radiance used to run as a bare docker container with --restart unless-stopped, which no
+# guard covered (DP-533); the container is now this unit's child and carries no restart policy.
+ExecCondition=/bin/sh -c 'i=0; while :; do u=0; for f in /sys/class/drm/card[0-9]/device/mem_info_vram_used /sys/class/drm/card[0-9]/device/mem_info_gtt_used; do [ -r "$$f" ] && u=$$((u + $$(cat "$$f"))); done; [ "$$u" -lt 2147483648 ] && exit 0; i=$$((i + 1)); [ "$$i" -ge 10 ] && break; sleep 1; done; echo "r9700 busy: $$((u / 1048576)) MiB VRAM+GTT already held; not starting a second engine" >&2; exit 1'
+ExecStartPre=-/usr/bin/docker rm -f radiance
+ExecStart=/usr/bin/docker run --rm --name radiance --network host --init --ulimit memlock=-1 --device /dev/kfd --device /dev/dri --group-add 993 --security-opt seccomp=unconfined --mount type=bind,src=/srv/models/rad/@@RAD@@,dst=/models/@@RAD@@,readonly -v /etc/radiance:/etc/radiance:ro @@IMAGE@@ --config /etc/radiance/@@NAME@@.yaml
+ExecStop=/usr/bin/docker stop -t 30 radiance
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
