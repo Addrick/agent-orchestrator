@@ -13,10 +13,12 @@ subagents. User-facing behaviour: `docs/user_guide.md`, "More than one server be
 | `inference_router.py` | `/opt/configs/derpr/inference_router.py` | The router, standard library only. |
 | `r9700-lb.conf` | `/opt/configs/derpr/r9700-lb.conf` | CT101/CT102/CT103 failover for the one R9700. Unchanged job, now behind the router on loopback. CT103 (DP-533) runs Radiance in docker, the R9700 default since 2026-12-04. |
 
-**Radiance (CT103) is not Strata to the router.** Its `/metrics` has no `engine` block, so the R9700
-takes no Hindsight background jobs while CT103 serves (admission below needs Strata). Radiance also
-routes on the request's `model` id and 404s an unknown one, so its config lists `local` (what derpr and
-codr send) as an alias.
+**Radiance (CT103, DP-533)** is recognised by `owned_by: "radiance"` in `/v1/models`. Its `/metrics` is
+Prometheus text, so the router reads its load from the `vllm:num_requests_running` / `_waiting` gauges
+(`radiance_perf`, kcpp's `idle` shape) instead of Strata's `engine` block. It cancels a request within
+0.5 s of the client closing, stream or not (measured 2026-12-04), so it takes background jobs like
+Strata. Radiance routes on the request's `model` id and 404s an unknown one, so its config lists
+`local` (what derpr and codr send) as an alias.
 
 ## Why not nginx
 
@@ -47,7 +49,7 @@ conversation may re-read once.
 Hindsight's nginx pool (`hindsight-kobold-proxy`, CT100 `/opt/configs/hindsight/kobold-lb.conf`) lists
 `10.0.0.70:<ROUTER_BACKGROUND_PORT>` as one more worker. On that port:
 
-- A job runs only on a background box that is **running Strata** (its `/metrics` has an `engine` block; kcpp's
+- A job runs only on a background box that is **running Strata or Radiance** (Strata: its `/metrics` has an `engine` block; Radiance: `owned_by` in `/v1/models`, cancel-on-disconnect measured 2026-12-04; kcpp's
   cancel-on-disconnect is unverified), has no chat in flight or queued, runs no other job, and has had no chat for
   the hold-off. When chat is in the way: **503 at once, never held behind chat.** nginx then gives the job to the
   next worker, and Hindsight's startup LLM probe (fail-open, capped at 10 s in 1.2.0) is never slowed by chat.
