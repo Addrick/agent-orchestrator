@@ -345,7 +345,7 @@ class Router:
             "backends": [{
                 "name": b.name, "url": f"http://{b.host}:{b.port}", "healthy": b.healthy, "model": b.model,
                 "n_ctx": b.n_ctx, "inflight": b.inflight, "external_busy": b.external_busy,
-                "strata": b.strata, "background_running": b.background is not None,
+                "strata": b.strata, "radiance": b.radiance, "background_running": b.background is not None,
                 "idle_s": None if b.last_active == float("-inf") else round(now - b.last_active, 1),
                 "primary": b is self.primary,
                 # "down": cannot answer. "unloaded": answers, but its model is not loaded (lazy).
