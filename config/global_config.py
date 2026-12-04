@@ -779,9 +779,11 @@ VOICE_VAD_SILENCE_MS = int(os.environ.get("VOICE_VAD_SILENCE_MS", "700"))
 #   the pve side with a forced-command authorized_keys entry (fast-follow).
 # PVE_SSH_TIMEOUT — seconds before an SSH op is abandoned (ConnectTimeout + hard
 #   asyncio wait). Keeps a hung node from stalling the tool loop.
-# PVE_MODEL_HOST_VMID — the container id whose systemd koboldcpp units bind :5001
-#   (CT101 GPU box). list_models/gpu_status/set_active_model all run
-#   `pct exec <vmid> -- ...` against it.
+# PVE_MODEL_HOST_VMID — the container ids whose systemd model units bind :5001,
+#   comma-separated (DP-534; was one id, CT101). list_models/gpu_status/
+#   set_active_model run `pct exec <vmid> -- ...` against each one that is
+#   running: CT101 koboldcpp units, CT102 Strata (no per-model units, but a
+#   running CT102 holds the GPU), CT103 radiance-<name>.service units.
 #
 # ⚠️ There is deliberately NO unit map here (DP-332). There used to be —
 # PVE_MODEL_UNITS, a JSON friendly-name → systemd-unit object — and it was config
@@ -803,7 +805,7 @@ PVE_SSH_HOST = os.environ.get("PVE_SSH_HOST", "10.0.0.71")
 PVE_SSH_USER = os.environ.get("PVE_SSH_USER", "root")
 PVE_SSH_KEY = os.environ.get("PVE_SSH_KEY", "/run/secrets/pve_derpr")
 PVE_SSH_TIMEOUT = float(os.environ.get("PVE_SSH_TIMEOUT", "20"))
-PVE_MODEL_HOST_VMID = os.environ.get("PVE_MODEL_HOST_VMID", "101")
+PVE_MODEL_HOST_VMID = os.environ.get("PVE_MODEL_HOST_VMID", "101,102,103")
 
 # The SECOND node target (DP-465): host `derpr`, where the sandbox boxes (codr-vm,
 # stagr-vm) and their firewalls live. Its own key, gated on that host by
