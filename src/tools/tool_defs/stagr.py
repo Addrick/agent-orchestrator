@@ -12,7 +12,7 @@ and where they see the hidden check; DERPR allocates the ticket's ``CD-NNN``, DP
 Like every tool (DP-497), each runs without the prompt when stagr's tool policy lists it
 under ``allow`` and parks under ``ask``; stagr ships all four under ask. ``sandbox_net_status`` and
 ``set_sandbox_net`` are the portal panel's (the operator's click is the
-approval there); no persona is given them. ``copy_to_codr`` is not: ``codr_shell`` can already write
+approval there), as is ``copy_codr_to_dt21`` (DP-532); no persona ships with them. ``copy_to_codr`` is not: ``codr_shell`` can already write
 any file there, so a gate on the copy would only be a convention.
 
 ``stagr_shell`` returns whatever the VM fetched from the web, and
@@ -304,6 +304,21 @@ STAGR_TOOLS: List[Dict[str, Any]] = [
                 },
                 "required": ["source", "dest"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "is_write": True,
+        "service_binding": "stagr",
+        "capabilities": _caps(),
+        "function": {
+            "name": "copy_codr_to_dt21",
+            "description": (
+                "Copy the project of the ticket codr finished most recently into the dt21 folder "
+                "as <project>-<ticket>, turning stagr's LAN on for it and off again if it was off. "
+                "Refused while stagr's WAN is on, or if that folder exists."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
     {

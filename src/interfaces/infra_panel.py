@@ -19,6 +19,9 @@ that would cut live connections, or put a box's LAN and WAN on together,
 answers ``status: "confirm"`` and changes nothing; the client shows why and
 re-sends with ``confirm``.
 
+DP-532 adds ``copy_codr_to_dt21``: the latest codr ticket's project copied
+into the dt21 folder, stagr's LAN turned on just for it.
+
 ``offered`` is the exposure policy for this caller (DP-404): the fixed set
 below, intersected with what is actually registered. A tool outside it is
 refused by ``execute_tool`` itself, so the route cannot be used to reach an
@@ -48,6 +51,7 @@ INFRA_ACTIONS: Dict[str, FrozenSet[str]] = {
     "set_active_model": frozenset({"name"}),
     "reboot_node": frozenset(),
     "set_sandbox_net": frozenset({"box", "zone", "state", "confirm"}),
+    "copy_codr_to_dt21": frozenset(),
 }
 
 INFRA_TOOLS: FrozenSet[str] = frozenset(INFRA_READS) | frozenset(INFRA_ACTIONS)
