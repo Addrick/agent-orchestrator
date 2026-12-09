@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { getInfraStatus, runInfraAction } from '../api/client'
+import { getInfraStatus, runInfraAction, runInfraLookup } from '../api/client'
 import { hasControlToken } from '../api/control_token'
 import type {
   InfraAction,
   InfraGuest,
   InfraModel,
   InfraStatus,
+  InstallJob,
+  InstallStatusResult,
   SandboxBox,
 } from '../types/contracts'
+import { InfraInstall } from './InfraInstall'
 
 // DP-439 INFRA panel. Spans the chan+convo+insp grid columns like MemoryPanel.
 // Every read/action is the existing proxmox tool, called through
@@ -15,6 +18,48 @@ import type {
 // those tools return.
 
 const POLL_MS = 15_000
+
+// DP-536: node jobs this browser started (installs, cold-tier promotions).
+// The node keeps no list of them, so the panel does, in localStorage.
+const JOBS_KEY = 'derpr.infra.jobs'
+
+interface TrackedJob {
+  job_id: string
+  label: string
+  job?: InstallJob
+  error?: string
+}
+
+function loadJobs(): TrackedJob[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(JOBS_KEY) || '[]') as unknown
+    return Array.isArray(raw) ? (raw as TrackedJob[]).filter((j) => typeof j?.job_id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function jobFinished(t: TrackedJob): boolean {
+  return t.job?.state === 'done' || t.job?.state === 'failed'
+}
+
+const KV_NAMES = ['f16', 'q8', 'q4']
+
+function gib(bytes: number): string {
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+}
+
+function jobLine(j: InstallJob): string {
+  const parts: string[] = [j.state || '?']
+  if (j.step) parts.push(j.step)
+  if (j.size_bytes && j.downloaded_bytes !== undefined) {
+    const pct = Math.min(100, Math.round((100 * j.downloaded_bytes) / j.size_bytes))
+    parts.push(`${gib(j.downloaded_bytes)} / ${gib(j.size_bytes)} (${pct}%)`)
+  }
+  if (j.reason) parts.push(`reason: ${j.reason}`)
+  if (j.cache_mode) parts.push(`cache ${j.cache_mode}`)
+  return parts.join(' · ')
+}
 
 interface Pending {
   action: InfraAction
@@ -76,6 +121,24 @@ export function InfraPanel() {
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<Pending | null>(null)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [jobs, setJobs] = useState<TrackedJob[]>(loadJobs)
+  const jobsRef = useRef(jobs)
+
+  useEffect(() => {
+    jobsRef.current = jobs
+    localStorage.setItem(JOBS_KEY, JSON.stringify(jobs))
+  }, [jobs])
+
+  const checkJob = async (jobId: string) => {
+    let patch: Partial<TrackedJob>
+    try {
+      const res = await runInfraLookup<InstallStatusResult>({ lookup: 'install_status', job_id: jobId })
+      patch = res.status === 'ok' ? { job: res.job, error: undefined } : { error: res.message || 'unreadable' }
+    } catch (e) {
+      patch = { error: e instanceof Error ? e.message : String(e) }
+    }
+    setJobs((js) => js.map((j) => (j.job_id === jobId ? { ...j, ...patch } : j)))
+  }
 
   const operator = hasControlToken()
 
@@ -133,6 +196,18 @@ export function InfraPanel() {
         (typeof res.note === 'string' ? res.note : '') ||
         res.status
       setResult({ ok, text: `${action.action}: ${detail}` })
+      // An install, or an activate of a cold model, starts a node job.
+      if (ok && typeof res.job_id === 'string') {
+        const jobId = res.job_id
+        const label =
+          action.action === 'install_model'
+            ? `install ${action.name}`
+            : action.action === 'set_active_model'
+              ? `promote ${action.name}`
+              : action.action
+        setJobs((js) => [{ job_id: jobId, label }, ...js.filter((j) => j.job_id !== jobId)])
+        void checkJob(jobId)
+      }
     } catch (e) {
       setResult({ ok: false, text: e instanceof Error ? e.message : String(e) })
     } finally {
@@ -169,11 +244,19 @@ export function InfraPanel() {
     }
   }
 
+  // Running jobs re-read alongside every status read (operator only: the
+  // lookup route is gated).
+  useEffect(() => {
+    if (!readAt || !operator) return
+    for (const j of jobsRef.current) if (!jobFinished(j)) void checkJob(j.job_id)
+  }, [readAt, operator])
+
   const pve = status?.pve
   const gpu = status?.gpu
   const models = status?.models
   const net = status?.net
   const canAct = operator && !busy && !pending
+  const hasHosts = models?.status === 'ok' && models.models.some((m) => m.host_vmid || m.engine)
 
   const netSwitch = (b: SandboxBox, zone: 'lan' | 'wan') => {
     const on = b[zone]
@@ -344,6 +427,11 @@ export function InfraPanel() {
           {models?.status === 'error' && <SectionError message={models.message} />}
           {models?.status === 'ok' && (
             <>
+              {models.unavailable?.map((u) => (
+                <div key={u.host_vmid} className="dimrow" style={{ fontSize: 11 }}>
+                  CT{u.host_vmid}: {u.reason}
+                </div>
+              ))}
               {models.models.length === 0 && (
                 <div className="dimrow">No switchable models reported.</div>
               )}
@@ -372,7 +460,14 @@ export function InfraPanel() {
                         </td>
                         <td style={{ opacity: 0.7 }}>
                           {m.contextsize ? `${Math.round(m.contextsize / 1024)}k ctx` : ''}
+                          {m.quantkv !== undefined ? ` · kv ${KV_NAMES[m.quantkv] ?? m.quantkv}` : ''}
                         </td>
+                        {hasHosts && (
+                          <td style={{ opacity: 0.7, whiteSpace: 'nowrap' }}>
+                            {m.engine || ''}
+                            {m.host_vmid ? ` · CT${m.host_vmid}` : ''}
+                          </td>
+                        )}
                         <td style={{ opacity: 0.7 }}>{m.state}</td>
                         <td style={{ textAlign: 'right' }}>
                           {active ? (
@@ -398,6 +493,60 @@ export function InfraPanel() {
           )}
         </section>
       </div>
+
+      {/* ---- install a model (DP-536) ---- */}
+      {status?.enabled && (
+        <InfraInstall gpu={gpu} enabled={!!status.hf_enabled} canAct={canAct} ask={ask} />
+      )}
+
+      {/* ---- node jobs (DP-536) ---- */}
+      {jobs.length > 0 && (
+        <section style={{ marginTop: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="infra-h">INSTALL JOBS</div>
+            <div className="grow" />
+            {jobs.some(jobFinished) && (
+              <button className="btn" onClick={() => setJobs((js) => js.filter((j) => !jobFinished(j)))}>
+                forget finished
+              </button>
+            )}
+          </div>
+          <table className="infra-table">
+            <tbody>
+              {jobs.map((t) => {
+                const state = t.job?.state
+                return (
+                  <tr key={t.job_id}>
+                    <td>
+                      <span className={'infra-dot' + (state === 'done' ? ' on' : '')} />
+                      {t.label}
+                      <div style={{ fontSize: 11, opacity: 0.5 }}>{t.job_id}</div>
+                    </td>
+                    <td style={{ fontSize: 12, color: state === 'failed' || t.error ? 'var(--danger)' : undefined }}>
+                      {t.error ? t.error : t.job ? jobLine(t.job) : 'not read yet'}
+                      {state === 'done' && (
+                        <div style={{ fontSize: 11, opacity: 0.7 }}>
+                          {t.job?.kind === 'promote'
+                            ? 'promoted: activate it again to switch :5001'
+                            : 'installed, disabled: activate it under Models'}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <button className="btn" disabled={!operator} onClick={() => void checkJob(t.job_id)}>
+                        check
+                      </button>{' '}
+                      <button className="btn" onClick={() => setJobs((js) => js.filter((j) => j.job_id !== t.job_id))}>
+                        forget
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       {/* ---- sandbox network (DP-465) ---- */}
       {net && (

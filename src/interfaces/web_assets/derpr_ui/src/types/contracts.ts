@@ -497,11 +497,23 @@ export interface InfraModel {
   pinned?: boolean
   contextsize?: number
   quantkv?: number
+  /** DP-534: which engine and CT serve it, once the tools read several CTs. */
+  engine?: string
+  host_vmid?: string
 }
 
 export type InfraPve = { status: 'ok'; uptime?: string; guests: InfraGuest[]; inventory_errors?: string[] } | InfraError
 export type InfraGpuStatus = { status: 'ok'; host_vmid?: string; gpus: InfraGpu[]; errors?: string[] } | InfraError
-export type InfraModels = { status: 'ok'; host_vmid?: string; models: InfraModel[]; note?: string } | InfraError
+export type InfraModels =
+  | {
+      status: 'ok'
+      host_vmid?: string
+      models: InfraModel[]
+      note?: string
+      /** DP-534: model CTs that could not be read (stopped, etc). */
+      unavailable?: { host_vmid: string; reason: string }[]
+    }
+  | InfraError
 
 /** DP-465: one sandbox box's network switches. `null` = could not be read. */
 export interface SandboxBox {
@@ -519,6 +531,8 @@ export type SandboxNet = { status: 'ok'; boxes: (SandboxBox | InfraError)[] } | 
 
 export interface InfraStatus {
   enabled: boolean
+  /** DP-536: HF_TOOLS_ENABLED — whether the install form can work. */
+  hf_enabled?: boolean
   pve: InfraPve
   gpu: InfraGpuStatus
   models: InfraModels
@@ -531,6 +545,60 @@ export type InfraAction =
   | { action: 'reboot_node' }
   | { action: 'set_sandbox_net'; box: 'codr' | 'stagr'; zone: 'lan' | 'wan'; state: 'on' | 'off'; confirm?: boolean }
   | { action: 'copy_codr_to_dt21' }
+  | {
+      action: 'install_model'
+      repo: string
+      file: string
+      name: string
+      contextsize?: number
+      kv_precision: 'f16' | 'q8' | 'q4'
+    }
+
+// ---- INFRA lookups (DP-536): POST /api/v1/infra/lookup -----------------
+
+export type InfraLookup =
+  | { lookup: 'hf_search'; query: string; limit?: number }
+  | { lookup: 'hf_files'; repo: string }
+  | { lookup: 'install_status'; job_id: string }
+
+export interface HfRepo {
+  repo: string
+  downloads?: number | null
+  likes?: number | null
+  gated?: boolean | string
+  last_modified?: string | null
+  tags?: string[]
+}
+export type HfSearchResult = { status: 'ok'; query: string; models: HfRepo[]; note?: string } | InfraError
+
+export interface HfFile {
+  path: string
+  size_bytes: number
+  size_gib: number
+  sha256: string | null
+}
+export type HfFilesResult = { status: 'ok'; repo: string; files: HfFile[]; truncated: boolean; note?: string } | InfraError
+
+/** One node job (install or cold-tier promote), as `install_status` whitelists it. */
+export interface InstallJob {
+  job_id: string
+  state?: 'running' | 'done' | 'failed' | string
+  kind?: string
+  step?: string
+  reason?: string
+  repo?: string
+  file?: string
+  name?: string
+  unit?: string
+  size_bytes?: number
+  downloaded_bytes?: number
+  contextsize?: number
+  kv_precision?: string
+  cache_mode?: string
+  started?: string
+  finished?: string
+}
+export type InstallStatusResult = { status: 'ok'; job: InstallJob; note?: string } | InfraError
 
 /** The handler's own result dict — `status` plus whatever the tool returned. */
 export interface InfraActionResult {
