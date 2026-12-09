@@ -516,6 +516,7 @@ def test_the_hold_off_defaults_to_the_quiet_window():
 
 @pytest.mark.parametrize("kw", [
     {"strata": False},  # kcpp on the R9700: cancel-on-disconnect and strata_checkpoint unverified there
+    {"radiance": True, "inflight": 1},
     {"strata": True, "inflight": 1},
     {"strata": True, "external_busy": True},
     {"strata": True, "healthy": False},
@@ -586,6 +587,50 @@ def test_strata_is_recognised_by_its_metrics_engine_block():
     # A swap to kcpp (a new model id, no /metrics JSON) flips at once; a missed poll does not.
     router.note_poll(router.primary, {"data": [{"id": "koboldcpp/" + MODEL}]}, None)
     assert router.primary.strata is False
+
+
+RADIANCE_ENTRY = {"id": MODEL, "owned_by": "radiance", "max_model_len": 262144, "state": "resident"}
+RADIANCE_METRICS = (b'# HELP vllm:num_requests_running Number of requests currently running on GPU.\n'
+                    b'vllm:num_requests_running{model_name="m",engine="0"} %d\n'
+                    b'vllm:num_requests_waiting{model_name="m",engine="0"} %d\n')
+
+
+@pytest.mark.parametrize("running, waiting, perf", [
+    (0, 0, {"idle": 1, "queue": 0}),
+    (1, 0, {"idle": 0, "queue": 0}),
+    (0, 2, {"idle": 0, "queue": 2}),
+])
+def test_radiance_load_reads_its_prometheus_gauges(running, waiting, perf):
+    assert ir.radiance_perf(RADIANCE_METRICS % (running, waiting)) == perf
+
+
+@pytest.mark.parametrize("text", [None, b"", b"<html>not metrics</html>"])
+def test_radiance_load_without_its_gauges_is_unknown(text):
+    assert ir.radiance_perf(text) is None
+
+
+def test_radiance_is_recognised_and_takes_background_work_when_idle():
+    """DP-533: Radiance 2.4.1 cancels within 0.5 s of a client closing (measured 2026-12-04)."""
+    router = ir.Router([box("r9700")], MOVE, QUIET)
+    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.radiance_perf(RADIANCE_METRICS % (0, 0)))
+    assert router.primary.radiance is True and router.primary.strata is False
+    assert router.primary.healthy and router.primary.n_ctx == 262144
+    assert router.admit_background(NOW) is router.primary
+
+
+def test_radiance_running_someone_elses_request_is_busy_and_takes_no_job():
+    router = ir.Router([box("r9700")], MOVE, QUIET)
+    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.radiance_perf(RADIANCE_METRICS % (1, 0)))
+    assert router.primary.external_busy is True
+    assert router.admit_background(NOW) is None
+
+
+def test_a_swap_off_radiance_stops_background_work_at_once():
+    router = ir.Router([box("r9700")], MOVE, QUIET)
+    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf={"idle": 1})
+    router.note_poll(router.primary, {"data": [{"id": "koboldcpp/" + MODEL}]}, None, perf={"idle": 1})
+    assert router.primary.radiance is False
+    assert router.admit_background(NOW) is None
 
 
 def test_our_own_background_job_is_not_someone_elses_work():
