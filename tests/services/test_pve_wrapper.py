@@ -301,6 +301,10 @@ def test_a_cold_target_promotes_and_touches_nothing_else(emitted):
     "pct exec 101 -- cat /sys/class/drm/card1/device/mem_info_vram_total /etc/shadow",
     # A directory listing that is not the DRM one.
     "pct exec 101 -- ls /root",
+    # DP-534: a .rad presence check only under /srv/models/rad, no traversal, no other suffix.
+    "pct exec 103 -- test -f /srv/models/rad/../../../etc/shadow.rad",
+    "pct exec 103 -- test -f /etc/radiance/x.rad",
+    "pct exec 103 -- test -f /srv/models/rad/x.yaml",
     # DP-465 egress verb: unknown boxes, IP literals, extra args, other verbs,
     # the DP-456 shape, and egress-ctl's systemd-only `filter`.
     "/usr/local/sbin/derpr-egress allow example.com 30",
@@ -372,3 +376,8 @@ def test_the_dp465_egress_shapes_are_covered(emitted):
     for box in ("codr", "stagr"):
         for verb in ("on", "off"):
             assert ["/usr/local/sbin/derpr-egress", box, verb] in emitted, (box, verb)
+
+
+def test_the_dp534_radiance_presence_check_is_admitted(wrapper):
+    assert _verdict(wrapper, ["pct", "exec", "103", "--", "test", "-f",
+                              "/srv/models/rad/qwen3.8-27b-iq5r-v4.rad"]) == "ALLOW"

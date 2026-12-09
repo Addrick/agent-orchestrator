@@ -1413,6 +1413,20 @@ redeploy. Write the unit however you like — `--model <path>` and
 `--model=<path>` are both read — and give it a `--port` if it is not meant to
 serve `:5001`, which keeps it out of the swap set entirely.
 
+**More than one model container (DP-534).** `PVE_MODEL_HOST_VMID` is a comma-separated
+list (default `101,102,103`: CT101 koboldcpp, CT102 Strata, CT103 Radiance). `list_models` reads
+every one of them that is running and tags each row with its `host_vmid` and `engine`
+(`koboldcpp` for `koboldcpp-<name>.service`, `radiance` for `radiance-<name>.service`). A stopped
+container is listed under `unavailable`, not treated as an error. Radiance units name their model
+in a `--mount type=bind,src=<.rad file>,…` argument, which is how the tools check that the file is
+on disk. Strata (CT102) has no per-model units, so it lists no rows, but a running CT102 still
+counts as holding the GPU. `gpu_status` reads the card through whichever listed container is running.
+
+`set_active_model` swaps only inside the container that is running. If the target model lives in a
+stopped container, or another listed container is also running, it refuses and says which guests to
+stop and start: moving the GPU between containers is `stop_guest` then `start_guest`, each parked
+for approval on its own, never a side effect of a model swap.
+
 Only one inference engine runs on the GPU at a time. If the other inference container
 is already serving (CT101, CT102 and CT103 share the card), a model will not start: the
 swap comes back as an error saying another engine holds the GPU, and `:5001` stays
