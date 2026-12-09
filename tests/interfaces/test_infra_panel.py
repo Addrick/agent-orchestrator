@@ -154,7 +154,7 @@ def test_a_net_switch_passes_confirm_through_and_audits_the_box(token_set):
     ({"action": "set_sandbox_net", "box": "codr", "zone": "lan"}, "requires box, zone and state"),
     ({"action": "set_sandbox_net", "box": "codr", "zone": "lan", "state": True}, "must be a string"),
     (["reboot_node"], "JSON object"),
-    ({"action": "install_model", "repo": "o/m", "file": "m.gguf"}, "requires repo, file, name and kv_precision"),
+    ({"action": "install_model", "repo": "o/m", "file": "m.gguf"}, "requires repo, file, name, kv_precision and sha256"),
     ({"action": "hf_search", "query": "x"}, "action must be one of"),
 ])
 def test_action_rejects_bad_bodies_without_executing(token_set, body, fragment):
@@ -181,14 +181,14 @@ def test_install_model_runs_audits_and_drops_the_deferral(token_set):
     with TestClient(adapter.app) as client:
         r = client.post("/api/v1/infra/action", headers=AUTH, json={
             "action": "install_model", "repo": "o/m-GGUF", "file": "m-Q4.gguf",
-            "name": "m", "contextsize": 16384, "kv_precision": "q8"})
+            "name": "m", "contextsize": 16384, "kv_precision": "q8", "sha256": "a" * 64})
     assert r.status_code == 200
     body = r.json()
     assert body["job_id"] == "m-abc"
     assert "_deferral" not in body
     assert fake.calls == [("install_model", {
         "repo": "o/m-GGUF", "file": "m-Q4.gguf", "name": "m",
-        "contextsize": "16384", "kv_precision": "q8"})]
+        "contextsize": "16384", "kv_precision": "q8", "sha256": "a" * 64})]
     rows = mm._get_connection().execute(
         "SELECT new_state FROM Audit_Log WHERE event_type = 'infra_action'").fetchall()
     assert len(rows) == 1 and "install_model" in rows[0][0]

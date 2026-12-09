@@ -195,7 +195,12 @@ export function InfraPanel() {
         (res.state ? `state: ${res.state}` : '') ||
         (typeof res.note === 'string' ? res.note : '') ||
         res.status
-      setResult({ ok, text: `${action.action}: ${detail}` })
+      // install_model echoes the digest it enforced; show it beside the one approved.
+      const digest =
+        action.action === 'install_model' && ok && typeof res.sha256 === 'string'
+          ? ` · sha256 ${res.sha256}${res.sha256.toLowerCase() === action.sha256.toLowerCase() ? ' (as approved)' : ' ⚠️ DIFFERS FROM APPROVED'}`
+          : ''
+      setResult({ ok, text: `${action.action}: ${detail}${digest}` })
       // An install, or an activate of a cold model, starts a node job.
       if (ok && typeof res.job_id === 'string') {
         const jobId = res.job_id
