@@ -48,6 +48,12 @@ class FakeProxmox:
                 ]}
             if name == "list_models":
                 raise RuntimeError("ssh exploded")
+            if name == "install_model":
+                # The real handler declares a deferral for hypr's resume.
+                return {"status": "ok", "job_id": "m-abc", "state": "running",
+                        "_deferral": {"kind": "node_job", "token": "m-abc"}}
+            if name == "hf_search":
+                return {"status": "ok", "models": [{"repo": "o/m-GGUF"}]}
             return {"status": "ok", "target": {"vmid": kwargs.get("vmid"), "kind": kwargs.get("kind")}}
         return handler
 
@@ -148,6 +154,8 @@ def test_a_net_switch_passes_confirm_through_and_audits_the_box(token_set):
     ({"action": "set_sandbox_net", "box": "codr", "zone": "lan"}, "requires box, zone and state"),
     ({"action": "set_sandbox_net", "box": "codr", "zone": "lan", "state": True}, "must be a string"),
     (["reboot_node"], "JSON object"),
+    ({"action": "install_model", "repo": "o/m", "file": "m.gguf"}, "requires repo, file, name and kv_precision"),
+    ({"action": "hf_search", "query": "x"}, "action must be one of"),
 ])
 def test_action_rejects_bad_bodies_without_executing(token_set, body, fragment):
     adapter, fake, _ = _make_adapter()
@@ -164,3 +172,60 @@ async def test_unregistered_proxmox_is_an_error_not_a_crash():
     reports an error rather than raising."""
     out = await infra_panel.read_status(ToolManager())
     assert all(out[k]["status"] == "error" for k in ("pve", "gpu", "models", "net"))
+
+
+def test_install_model_runs_audits_and_drops_the_deferral(token_set):
+    """DP-536: install_model is a panel action. The handler's deferral
+    declaration is hypr-conversation plumbing and must not reach the client."""
+    adapter, fake, mm = _make_adapter()
+    with TestClient(adapter.app) as client:
+        r = client.post("/api/v1/infra/action", headers=AUTH, json={
+            "action": "install_model", "repo": "o/m-GGUF", "file": "m-Q4.gguf",
+            "name": "m", "contextsize": 16384, "kv_precision": "q8"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["job_id"] == "m-abc"
+    assert "_deferral" not in body
+    assert fake.calls == [("install_model", {
+        "repo": "o/m-GGUF", "file": "m-Q4.gguf", "name": "m",
+        "contextsize": "16384", "kv_precision": "q8"})]
+    rows = mm._get_connection().execute(
+        "SELECT new_state FROM Audit_Log WHERE event_type = 'infra_action'").fetchall()
+    assert len(rows) == 1 and "install_model" in rows[0][0]
+
+
+def test_lookup_runs_unaudited_and_requires_the_token(token_set):
+    """DP-536: hf_search / hf_files / install_status are lookups — gated POSTs,
+    no audit row."""
+    adapter, fake, mm = _make_adapter()
+    with TestClient(adapter.app) as client:
+        assert client.post("/api/v1/infra/lookup", json={"lookup": "hf_search", "query": "qwen"}).status_code == 401
+        r = client.post("/api/v1/infra/lookup", headers=AUTH, json={"lookup": "hf_search", "query": "qwen"})
+    assert r.status_code == 200
+    assert r.json()["models"][0]["repo"] == "o/m-GGUF"
+    assert fake.calls == [("hf_search", {"query": "qwen"})]
+    rows = mm._get_connection().execute(
+        "SELECT 1 FROM Audit_Log WHERE event_type = 'infra_action'").fetchall()
+    assert rows == []
+
+
+@pytest.mark.parametrize("body,fragment", [
+    ({"lookup": "install_model", "repo": "o/m"}, "lookup must be one of"),
+    ({"lookup": "hf_files"}, "hf_files requires repo"),
+    ({"lookup": "install_status", "job_id": "x", "cmd": "rm"}, "does not accept"),
+    ({"action": "hf_search", "query": "x"}, "lookup must be one of"),
+])
+def test_lookup_rejects_bad_bodies_without_executing(token_set, body, fragment):
+    adapter, fake, _ = _make_adapter()
+    with TestClient(adapter.app) as client:
+        r = client.post("/api/v1/infra/lookup", headers=AUTH, json=body)
+    assert r.status_code == 400
+    assert fragment in r.json()["error"]
+    assert fake.calls == []
+
+
+def test_status_reports_hf_enabled_flag(token_set, monkeypatch):
+    monkeypatch.setattr(global_config, "HF_TOOLS_ENABLED", True, raising=False)
+    adapter, _, _ = _make_adapter()
+    with TestClient(adapter.app) as client:
+        assert client.get("/api/v1/infra/status").json()["hf_enabled"] is True

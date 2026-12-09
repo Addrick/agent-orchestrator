@@ -46,6 +46,7 @@ import type {
   InfraStatus,
   InfraAction,
   InfraActionResult,
+  InfraLookup,
   TurnRunInfo,
 } from '../types/contracts'
 
@@ -608,6 +609,27 @@ export async function runInfraAction(action: InfraAction): Promise<InfraActionRe
     throw new Error(`infra action failed: ${msg}`)
   }
   return body as InfraActionResult
+}
+
+/** DP-536: a read with an argument (hf_search / hf_files / install_status).
+ *  A POST because it reaches HuggingFace or the node, so it needs the token. */
+export async function runInfraLookup<T>(lookup: InfraLookup): Promise<T> {
+  const r = await fetch(`${BASE}/api/v1/infra/lookup`, {
+    method: 'POST',
+    headers: withAuth({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(lookup),
+  })
+  let body: unknown = null
+  try {
+    body = await r.json()
+  } catch {
+    /* non-JSON error body */
+  }
+  if (!r.ok) {
+    const msg = (body as { error?: string } | null)?.error ?? `HTTP ${r.status}`
+    throw new Error(`${lookup.lookup} failed: ${msg}`)
+  }
+  return body as T
 }
 
 // ---- backend perf (statusline) ---------------------------------------
