@@ -49,7 +49,7 @@ const NODE_CONFIRM =
 const COPY_CONFIRM =
   "Copy the project of codr's most recently finished ticket into the dt21 folder (C:\\stagr-share) as <project>-<ticket>? The setup box's LAN goes on for the copy and off again if it was off; refused while its WAN is on."
 
-type NetAction =Extract<InfraAction, { action: 'set_sandbox_net' }>
+type NetAction = Extract<InfraAction, { action: 'set_sandbox_net' }>
 
 const ZONE_HELP = {
   lan: 'LAN: the dt21 folder (10.0.0.69, SMB) and nothing else at home',
@@ -123,6 +123,11 @@ export function InfraPanel() {
     if (!pending) return
     const { action } = pending
     setPending(null)
+    await run(action)
+  }
+
+  const run = async (action: InfraAction) => {
+    setResult(null)
     setBusy(true)
     try {
       const res = await runInfraAction(action)
@@ -174,6 +179,15 @@ export function InfraPanel() {
   const models = status?.models
   const net = status?.net
   const canAct = operator && !busy && !pending
+
+  // DP-535: the confirm only exists to warn that stagr's LAN gets switched on.
+  // When it is already on (and WAN off, which the handler requires anyway),
+  // there is nothing to warn about, so the copy runs on the click.
+  const stagr =
+    net?.status === 'ok' ? net.boxes.find((b): b is SandboxBox => b.status === 'ok' && b.box === 'stagr') : undefined
+  const lanAlreadyOn = stagr?.lan === true && stagr.wan === false
+  const copyCodr = () =>
+    lanAlreadyOn ? void run({ action: 'copy_codr_to_dt21' }) : ask({ action: 'copy_codr_to_dt21' }, COPY_CONFIRM)
 
   const netSwitch = (b: SandboxBox, zone: 'lan' | 'wan') => {
     const on = b[zone]
@@ -406,7 +420,7 @@ export function InfraPanel() {
             <div className="infra-h">SANDBOX NETWORK</div>
             <div className="grow" />
             {/* DP-532: latest codr ticket's project → dt21 folder, no stagr turn needed. */}
-            <button className="btn" disabled={!canAct} onClick={() => ask({ action: 'copy_codr_to_dt21' }, COPY_CONFIRM)}>
+            <button className="btn" disabled={!canAct} onClick={copyCodr}>
               copy codr&apos;s latest work to dt21
             </button>
           </div>
