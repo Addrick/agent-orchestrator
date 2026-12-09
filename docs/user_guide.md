@@ -1118,8 +1118,9 @@ only thing that talks to both:
   and copies that project (`projects/<project>/`, its main branch as checked
   out, `.git` left behind) into the dt21 folder as `<project>-<ticket>`, e.g.
   `C:\stagr-share\notes-CD-014`. If the setup box's LAN is off, the button
-  turns it on for the copy and off again afterwards; if it was already on, it
-  stays on. It refuses while the setup box's WAN is on (LAN and WAN together
+  turns it on for the copy and off again afterwards, and asks you to confirm
+  first; if it was already on, it stays on and the copy starts on the click,
+  with no confirm (DP-535). It refuses while the setup box's WAN is on (LAN and WAN together
   is the case the switches warn about); turn WAN off and click again. A copy
   never overwrites: if that folder is already there, it says so and copies
   nothing, so delete or rename the old one first.
