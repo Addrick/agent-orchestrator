@@ -64,7 +64,8 @@ INFRA_ACTIONS: Dict[str, FrozenSet[str]] = {
     "reboot_node": frozenset(),
     "set_sandbox_net": frozenset({"box", "zone", "state", "confirm"}),
     "copy_codr_to_dt21": frozenset(),
-    "install_model": frozenset({"repo", "file", "name", "contextsize", "kv_precision"}),
+    # sha256: the digest the operator approved; the handler refuses a mismatch.
+    "install_model": frozenset({"repo", "file", "name", "contextsize", "kv_precision", "sha256"}),
 }
 
 #: Lookup → the request fields it accepts (DP-536). Reads with an argument,
@@ -79,7 +80,7 @@ INFRA_LOOKUPS: Dict[str, FrozenSet[str]] = {
 _REQUIRED: Dict[str, Tuple[str, ...]] = {
     "set_active_model": ("name",),
     "set_sandbox_net": ("box", "zone", "state"),
-    "install_model": ("repo", "file", "name", "kv_precision"),
+    "install_model": ("repo", "file", "name", "kv_precision", "sha256"),
     "hf_search": ("query",),
     "hf_files": ("repo",),
     "install_status": ("job_id",),

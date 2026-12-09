@@ -552,6 +552,8 @@ export type InfraAction =
       name: string
       contextsize?: number
       kv_precision: 'f16' | 'q8' | 'q4'
+      /** The digest the operator approved; install_model refuses a mismatch. */
+      sha256: string
     }
 
 // ---- INFRA lookups (DP-536): POST /api/v1/infra/lookup -----------------
