@@ -1,0 +1,14 @@
+# CT103 /etc/radiance/qwen38-27b-iq5r.yaml -- the R9700 default since 2026-12-04 (DP-533).
+# `model` must be the unit's --mount dst (radiance-model.service.in, @@RAD@@).
+server:
+  host: 0.0.0.0
+  port: 5001
+models:
+  qwen3.8-27b-iq5r-v4:
+    model: /models/qwen3.8-27b-iq5r-v4.rad
+    aliases: [qwen3.8-27b, local]   # derpr and codr send `local`; Radiance 404s an unknown id
+    tp: 1
+    max-num-seqs: 4
+    max-model-len: 262144
+    kv-cache-dtype: i8              # 2.x refuses fp8 for the 27B; upstream pairs i8 with IQR (docs/IQR.md)
+    prefix-cache-mib: 8192
