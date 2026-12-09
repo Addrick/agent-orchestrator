@@ -222,7 +222,7 @@ def test_wake_result_tolerates_an_unreadable_payload():
 
 # Every gated stagr tool ships under ask; since DP-497 any of them may be set
 # to allow, like every other tool.
-GATED = ("queue_codr_task", "copy_from_codr", "request_network", "request_web_access")
+GATED = ("queue_codr_task", "retry_codr_ticket", "copy_from_codr", "request_network", "request_web_access")
 _STAGR_JSON = Path(__file__).resolve().parents[1] / "config" / "optional_personas" / "stagr.json"
 
 
