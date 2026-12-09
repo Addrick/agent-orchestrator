@@ -317,7 +317,7 @@ def test_the_shipped_persona_validates_clean_and_ships_unrestricted():
     assert policy.explicit_overrides == [] and policy.validate_composition(exposed) == []
     assert {t["function"]["name"] for t in STAGR_TOOLS if t["is_write"]} == {
         "request_web_access", "request_network", "copy_from_codr", "set_sandbox_net", "queue_codr_task",
-        "copy_codr_to_dt21"}
+        "retry_codr_ticket", "copy_codr_to_dt21"}
     assert persona["origin_allowlist"] == []
 
 
@@ -530,6 +530,83 @@ def test_the_tool_schema_takes_the_ticket_fields():
                                          "check_sh", "max_attempts", "max_seconds"}
     assert set(params["required"]) == {"title", "project", "spec", "plan", "packages", "check_sh"}
     assert tool["is_write"] is True
+
+
+# --- DP-531: reopening a ticket that failed for good ---------------------------
+
+
+async def _queued(handler, queue, **fields):
+    name = (await _queue(handler, **fields))["queued"]
+    return name, queue / name / "TASK.md"
+
+
+async def test_a_timed_out_ticket_is_reopened_in_its_own_header(queue, action_log):
+    handler = StagrToolHandler(memory_manager=action_log)
+    name, task_md = await _queued(handler, queue, max_seconds=2400)
+    _attempted(action_log, name, "timed_out")
+    result = await handler._retry_codr_ticket(name, max_seconds=14400)
+    assert result["status"] == "ok" and result["reopened"] == name and result["max_seconds"] == 14400
+    assert declared_deferral(result) == (DEFERRAL_KIND_CODR_TICKET, name)
+    [task] = codr_agent.load_tasks(queue, 3)
+    assert (task.reopened, task.max_seconds, task.attempts_allowed) == (1, 14400, 4)
+    assert task.text.startswith("## Spec\n\nIt must count.")
+    assert codr_agent.queue_states([task], {name: ["timed_out"]})[name][0] == codr_agent.OPEN
+    # A second reopen needs a second ending first.
+    again = await handler._retry_codr_ticket(name)
+    assert again["status"] == "error" and "not failed for good" in again["message"]
+    _attempted(action_log, name, "timed_out")
+    assert (await handler._retry_codr_ticket(name))["status"] == "ok"
+    assert codr_agent.load_tasks(queue, 3)[0].reopened == 2
+
+
+@pytest.mark.parametrize("outcomes, word", [
+    ([], "not failed for good"),
+    (["fail"], "not failed for good"),
+    (["fail", "pass"], "already passed"),
+])
+async def test_only_a_ticket_that_failed_for_good_is_reopened(queue, action_log, outcomes, word):
+    handler = StagrToolHandler(memory_manager=action_log)
+    name, task_md = await _queued(handler, queue)
+    before = task_md.read_text(encoding="utf-8")
+    for outcome in outcomes:
+        _attempted(action_log, name, outcome)
+    result = await handler._retry_codr_ticket(name)
+    assert result["status"] == "error" and word in result["message"] and declared_deferral(result) is None
+    assert task_md.read_text(encoding="utf-8") == before
+
+
+async def test_a_ticket_out_of_attempts_is_reopened(queue, action_log):
+    handler = StagrToolHandler(memory_manager=action_log)
+    name, _ = await _queued(handler, queue, max_attempts=2)
+    _attempted(action_log, name)
+    _attempted(action_log, name)
+    assert (await handler._retry_codr_ticket(name))["status"] == "ok"
+
+
+async def test_a_reopen_refuses_an_unknown_ticket_or_bad_limit(queue, action_log):
+    handler = StagrToolHandler(memory_manager=action_log)
+    assert "not in the queue" in (await handler._retry_codr_ticket("CD-404"))["message"]
+    assert (await handler._retry_codr_ticket("../x"))["status"] == "error"
+    name, _ = await _queued(handler, queue)
+    _attempted(action_log, name, "stuck")
+    assert (await handler._retry_codr_ticket(name, max_seconds=0))["status"] == "error"
+    assert StagrToolHandler()._reopen_plan(name, None)["status"] == "error"
+
+
+async def test_the_reopen_prompt_says_what_will_happen(queue, action_log):
+    handler = StagrToolHandler(memory_manager=action_log)
+    name, _ = await _queued(handler, queue)
+    assert (await handler._retry_preview(name)).startswith("⚠")
+    _attempted(action_log, name, "timed_out")
+    assert await handler._retry_preview(name, max_seconds=7200) == (
+        f"reopen {name} for one more attempt (reopen #1, max_seconds 7200)")
+
+
+def test_the_retry_tool_schema():
+    [tool] = [t for t in STAGR_TOOLS if t["function"]["name"] == "retry_codr_ticket"]
+    params = tool["function"]["parameters"]
+    assert set(params["properties"]) == {"ticket", "max_seconds"} and params["required"] == ["ticket"]
+    assert tool["is_write"] is True and tool["service_binding"] == "stagr"
 
 
 def test_the_stagr_prompt_carries_the_package_recipe():
