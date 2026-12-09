@@ -92,6 +92,9 @@ _MAX_CONTEXTSIZE = 1048576
 #: No default -- it trades quality against VRAM per model, which is a call a
 #: human approves, not one the template makes for every model.
 _KV_PRECISION_RE = re.compile(r"^(f16|q8|q4)$")
+#: One part of a split gguf (`-00001-of-00003.gguf`). The installer downloads
+#: exactly one file, so a part installs a unit koboldcpp cannot load.
+_SPLIT_PART_RE = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.IGNORECASE)
 
 #: Keys derpr will surface out of the node's job JSON, and how to coerce them.
 #: A whitelist rather than a passthrough: it is what keeps ``install_status``'s
@@ -387,6 +390,11 @@ class HuggingFaceToolHandler:
             tuning = f"kv {_validate_kv_precision(raw_kv)}"
         except HFError:
             tuning = f"⚠️ INVALID kv_precision {raw_kv!r} — will be refused"
+        if _SPLIT_PART_RE.search(file_path):
+            return (
+                f"⚠️ SPLIT GGUF — {repo}/{file_path} is one part of a "
+                f"multi-part model and will be refused · {tuning}"
+            )
         try:
             entry = await self._hf.find_gguf_file(
                 validate_repo_id(repo), validate_file_path(file_path)
@@ -406,6 +414,7 @@ class HuggingFaceToolHandler:
         name: str,
         contextsize: Optional[int] = None,
         kv_precision: Optional[str] = None,
+        sha256: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Provision a gguf so it *becomes* a valid ``set_active_model`` target.
 
@@ -415,6 +424,13 @@ class HuggingFaceToolHandler:
         differ from the digest approved if the repo changed in between. The
         returned ``sha256`` is the one actually enforced, so a swap between park
         and execution is visible in the tool result rather than silent.
+
+        ``sha256`` (DP-536, the INFRA panel) is the digest the operator
+        approved. When given, a Hub digest that no longer matches it is
+        refused rather than reported, so what was approved is what lands. It is
+        not in the model-facing schema: hypr's approval card is the enricher.
+
+        A part of a split gguf is refused: the installer fetches one file.
         """
         logger.info(
             "Tool install_model: repo=%s file=%s name=%s ctx=%s kv=%s",
@@ -428,9 +444,22 @@ class HuggingFaceToolHandler:
             unit_name = _validate_name(name)
             ctx = _validate_contextsize(contextsize)
             unit_kv = _validate_kv_precision(kv_precision)
+            if _SPLIT_PART_RE.search(file_path):
+                raise HFError(
+                    f"{file_path} is one part of a split gguf; install_model "
+                    "downloads a single file, so koboldcpp could not load it. "
+                    "Pick a quant published as one file."
+                )
             entry = await self._hf.find_gguf_file(repo_id, file_path)
         except HFError as e:
             return _err(str(e))
+        approved = str(sha256 or "").strip().lower()
+        if approved and approved != str(entry.sha256).lower():
+            return _err(
+                f"{repo_id}/{entry.path} changed on HuggingFace since it was "
+                f"approved: approved sha256 {approved}, Hub now publishes "
+                f"{entry.sha256}. Nothing was installed; review it again."
+            )
 
         job_id = f"{unit_name}-{uuid.uuid4().hex[:12]}"
         res = await self._run([

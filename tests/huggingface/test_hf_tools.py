@@ -405,6 +405,47 @@ async def test_a_file_with_no_digest_never_reaches_the_node(enabled):
 
 
 @pytest.mark.asyncio
+async def test_a_digest_changed_since_approval_never_reaches_the_node(enabled):
+    """DP-536: the panel sends the sha256 the operator approved. A Hub digest
+    that moved in between is refused, not silently enforced instead."""
+    runner = FakeRunner()
+    res = await make(runner=runner)._install_model(
+        "owner/m-GGUF", "model-Q6_K.gguf", "newmodel", kv_precision="q8",
+        sha256="b" * 64,
+    )
+    assert res["status"] == "error"
+    assert "changed on HuggingFace" in res["message"]
+    assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_approved_digest_matching_proceeds(enabled):
+    runner = FakeRunner()
+    res = await make(runner=runner)._install_model(
+        "owner/m-GGUF", "model-Q6_K.gguf", "newmodel", kv_precision="q8",
+        sha256=SHA.upper(),
+    )
+    assert res["status"] == "ok"
+    assert len(runner.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_one_part_of_a_split_gguf_is_refused(enabled):
+    """The installer fetches a single file; part 1 of N would install a unit
+    koboldcpp cannot load."""
+    part = "model-Q6_K-00001-of-00002.gguf"
+    hf = FakeHF(files=[HFFile(path=part, size_bytes=SIZE, sha256=SHA)])
+    runner = FakeRunner()
+    h = make(hf, runner)
+    res = await h._install_model("owner/m-GGUF", part, "newmodel", kv_precision="q8")
+    assert res["status"] == "error"
+    assert "split gguf" in res["message"]
+    assert runner.calls == []
+    card = await h._enrich_install_model(repo="owner/m-GGUF", file=part, kv_precision="q8")
+    assert card is not None and "SPLIT GGUF" in card
+
+
+@pytest.mark.asyncio
 async def test_ssh_transport_failure_reads_as_an_error_dict(enabled):
     res = await make(runner=FakeRunner(raises=True))._install_model(
         "owner/m-GGUF", "model-Q6_K.gguf", "newmodel", kv_precision="q8"

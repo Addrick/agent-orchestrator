@@ -1631,7 +1631,26 @@ class KoboldEngineAdapter:
             (+ DP-465 sandbox_net_status), each section ok or error on its own.
             Open like every GET (DP-333)."""
             sections = await infra_panel.read_status(self._tool_manager)
-            return {"enabled": bool(global_config.PVE_TOOLS_ENABLED), **sections}
+            return {
+                "enabled": bool(global_config.PVE_TOOLS_ENABLED),
+                # DP-536: whether the install form's HuggingFace tools are on.
+                "hf_enabled": bool(global_config.HF_TOOLS_ENABLED),
+                **sections,
+            }
+
+        @self.app.post("/api/v1/infra/lookup")
+        async def infra_lookup(request: Request) -> Any:
+            """DP-536 INFRA panel lookup: hf_search / hf_files / install_status.
+            A read with an argument, run on request. Operator-token gated like
+            every POST (it reaches HuggingFace and the node); not audited."""
+            try:
+                body = await request.json()
+            except (json.JSONDecodeError, ValueError):
+                return JSONResponse(status_code=400, content={"error": "invalid JSON body"})
+            lookup, args, error = infra_panel.validate_lookup(body)
+            if error is not None or lookup is None:
+                return JSONResponse(status_code=400, content={"error": error})
+            return await infra_panel.run_lookup(self._tool_manager, lookup, args)
 
         @self.app.post("/api/v1/infra/action")
         async def infra_action(request: Request) -> Any:
