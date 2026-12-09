@@ -14,7 +14,9 @@ the network is gated, not the local work. What crosses a boundary is gated
 - `copy_to_codr` / `copy_from_codr` copy a file or folder between stagr and
   codr's offline sandbox, to a path that must not exist yet. Any `.git` is left
   behind unless asked for, so upstream history (a later fix, say) never reaches
-  codr by accident;
+  codr by accident. `copy_codr_to_dt21` is the INFRA panel's one-click
+  `copy_from_codr` of the latest ticket's project into the dt21 folder
+  (DP-532);
 - `queue_codr_task` writes a codr ticket (DP-489) into the codr task queue
   (`global_config.CODR_TASKS_DIR`, DP-481): TASK.md (the header of
   `src/stagr/codr_ticket.py`, then stagr's Spec, Plan and Packages) and the
@@ -79,6 +81,8 @@ logger = logging.getLogger(__name__)
 
 CODR_PERSONA = "codr"
 STAGR_BOX = "stagr"
+# The dt21 share (C:\stagr-share), mounted in stagr's workdir; reachable only while stagr's LAN is on.
+DT21_FOLDER = "dt21"
 PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 MAX_SHELL_SECONDS = 3600
 # What a file tool reads or writes; bigger files are a shell job.
@@ -368,6 +372,7 @@ class StagrToolHandler:
         manager.register("codr_edit_file", self._codr_edit_file)
         manager.register("copy_to_codr", self._copy_to_codr)
         manager.register("copy_from_codr", self._copy_from_codr)
+        manager.register("copy_codr_to_dt21", self._copy_codr_to_dt21)
         manager.register("queue_codr_task", self._queue_codr_task, enricher=self._queue_preview)
         manager.register("retry_codr_ticket", self._retry_codr_ticket, enricher=self._retry_preview)
 
@@ -719,6 +724,88 @@ class StagrToolHandler:
             return _error("copy from codr failed: a call to codr's sandbox or stagr timed out.")
         return {"status": "ok", "copied": f"codr {src} -> stagr {dst}", "bytes": len(archive),
                 "git": "kept" if keep else "any .git was left behind"}
+
+    def _latest_ticket(self) -> Optional[str]:
+        """The ticket of the codr agent's newest recorded attempt, or None.
+        Newest by (timestamp, id): timestamps are whole seconds."""
+        assert self._memory is not None
+        prefix = attempt_context("")
+        rows = [r for r in self._memory.get_agent_actions(CODR_AGENT_NAME, limit=200, action_type=ATTEMPT_ACTION)
+                if str(r.get("trigger_context") or "").startswith(prefix)
+                and str(r.get("trigger_context"))[len(prefix):]]
+        if not rows:
+            return None
+        newest = max(rows, key=lambda r: (str(r.get("timestamp") or ""), int(r.get("id") or 0)))
+        return str(newest["trigger_context"])[len(prefix):]
+
+    @staticmethod
+    async def _ticket_project(task_id: str) -> Optional[str]:
+        """The project on codr's box holding branch `ticket/<id>`. The branch
+        outlives the worktree (`codr_agent.merge_script` keeps it) and the
+        ticket folder in the queue, so this works for any ticket codr ran."""
+        ref = shlex.quote(f"refs/heads/ticket/{task_id}")
+        _, _, codr_dir = workspace_directory(CODR_PERSONA)
+        async with aiohttp.ClientSession(headers=auth_headers()) as http:
+            out = await OpencodeClient(http, codr_dir).run_shell(
+                f'for d in projects/*/; do git -C "$d" show-ref -q --verify {ref} 2>/dev/null '
+                f'&& echo "{_OK_MARK} $(basename "$d")"; done; true')
+        found = re.findall(rf"{_OK_MARK} (\S+)", out)
+        return found[0] if len(found) == 1 and PROJECT_RE.match(found[0]) else None
+
+    async def _latest_work(self) -> Union[Tuple[str, str], Dict[str, Any]]:
+        """(ticket, project) of codr's latest ticket, or the error."""
+        if self._memory is None:
+            return _error("the codr action log is not wired in, so the latest ticket is unknown.")
+        task_id = self._latest_ticket()
+        if task_id is None:
+            return _error("codr has not finished a ticket yet.")
+        try:
+            project = await self._ticket_project(task_id)
+        except (LLMCommunicationError, TimeoutError) as e:
+            return _error(f"could not reach codr's box to find {task_id}'s project: {e}")
+        if project is None:
+            return _error(f"no single project on codr's box has branch ticket/{task_id}.")
+        return task_id, project
+
+    async def _copy_codr_to_dt21(self) -> Dict[str, Any]:
+        """The INFRA panel's button (DP-532): `copy_from_codr` of the latest
+        ticket's project into the dt21 folder, with stagr's LAN turned on for
+        it (and back off) when it was off. Refused while stagr's WAN is on."""
+        if (err := self._configured()):
+            return err
+        found = await self._latest_work()
+        if isinstance(found, dict):
+            return found
+        task_id, project = found
+        wan = await self._net.switch_on(STAGR_BOX, "wan")
+        lan = await self._net.switch_on(STAGR_BOX, "lan")
+        if wan is None or lan is None:
+            return _error("could not read the setup box's network switches; nothing was copied.")
+        if wan:
+            return _error("the setup box's WAN is on, and LAN with it would let the dt21 folder reach the "
+                          "internet. Turn WAN off and try again; nothing was copied.")
+        if not lan:
+            # Without confirm, so WAN turned on since the read above refuses here.
+            on = await self._net.set_switch(STAGR_BOX, "lan", True)
+            if on.get("status") != "ok":
+                return _error(f"could not turn the setup box's LAN on: {on.get('message') or on.get('status')}")
+        dest = f"{DT21_FOLDER}/{project}-{task_id}"
+        off: Dict[str, Any] = {}
+        try:
+            result = await self._copy_from_codr(f"projects/{project}", dest)
+        finally:
+            if not lan:
+                # Our own SMB session may still be open; cutting it is fine.
+                off = await self._net.set_switch(STAGR_BOX, "lan", False, confirm=True)
+        if result.get("status") != "ok":
+            return result
+        note = ""
+        if not lan:
+            note = (" LAN was turned on for it and is off again." if off.get("status") == "ok"
+                    else f" ⚠️ LAN was turned on for it and could NOT be turned off: {off.get('message')}")
+        return {**result, "ticket": task_id, "project": project,
+                "message": f"copied {task_id}'s project {project} to the dt21 folder as "
+                           f"{project}-{task_id} ({result['bytes']} bytes).{note}"}
 
     # -- the codr task queue (DP-481; tickets, DP-489) ---------------------------------
 

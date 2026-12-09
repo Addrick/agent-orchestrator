@@ -46,7 +46,10 @@ function modelConfirm(m: InfraModel): string {
 const NODE_CONFIRM =
   'Reboot the whole Proxmox node? Every guest goes down — including the one hosting derpr, so this portal is unreachable until the node is back.'
 
-type NetAction = Extract<InfraAction, { action: 'set_sandbox_net' }>
+const COPY_CONFIRM =
+  "Copy the project of codr's most recently finished ticket into the dt21 folder (C:\\stagr-share) as <project>-<ticket>? The setup box's LAN goes on for the copy and off again if it was off; refused while its WAN is on."
+
+type NetAction =Extract<InfraAction, { action: 'set_sandbox_net' }>
 
 const ZONE_HELP = {
   lan: 'LAN: the dt21 folder (10.0.0.69, SMB) and nothing else at home',
@@ -399,7 +402,14 @@ export function InfraPanel() {
       {/* ---- sandbox network (DP-465) ---- */}
       {net && (
         <section style={{ marginTop: 18 }}>
-          <div className="infra-h">SANDBOX NETWORK</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="infra-h">SANDBOX NETWORK</div>
+            <div className="grow" />
+            {/* DP-532: latest codr ticket's project → dt21 folder, no stagr turn needed. */}
+            <button className="btn" disabled={!canAct} onClick={() => ask({ action: 'copy_codr_to_dt21' }, COPY_CONFIRM)}>
+              copy codr&apos;s latest work to dt21
+            </button>
+          </div>
           {net.status === 'error' && <SectionError message={net.message} />}
           {net.status === 'ok' &&
             net.boxes.map((b, i) =>

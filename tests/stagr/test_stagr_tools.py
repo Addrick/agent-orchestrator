@@ -312,12 +312,12 @@ def test_the_shipped_persona_validates_clean_and_ships_unrestricted():
     exposed = policy.filter_tools([t for t in ALL_TOOL_DEFINITIONS
                                    if t.get("service_binding") in (None, *persona["service_bindings"])])
     names = {t["function"]["name"] for t in exposed}
-    panel_only = {"sandbox_net_status", "set_sandbox_net"}
+    panel_only = {"sandbox_net_status", "set_sandbox_net", "copy_codr_to_dt21"}
     assert names == {t["function"]["name"] for t in STAGR_TOOLS} - panel_only == set(persona["enabled_tools"])
     assert policy.explicit_overrides == [] and policy.validate_composition(exposed) == []
     assert {t["function"]["name"] for t in STAGR_TOOLS if t["is_write"]} == {
         "request_web_access", "request_network", "copy_from_codr", "set_sandbox_net", "queue_codr_task",
-        "retry_codr_ticket"}
+        "retry_codr_ticket", "copy_codr_to_dt21"}
     assert persona["origin_allowlist"] == []
 
 
@@ -815,3 +815,65 @@ async def test_a_failed_write_leaves_no_side_file(boxes):
     assert result["status"] == "error" and "failed" in result["message"]
     assert [p.name for p in stagr_dir.iterdir()] == ["f.txt"]
     assert (stagr_dir / "f.txt").read_bytes() == b"old\n"
+
+
+# --- DP-532: the INFRA panel's "copy codr's latest work to dt21" --------------
+
+
+def _codr_project(codr_dir, project, tickets):
+    """projects/<project>/ as codr's agent leaves it: a repo on main with a
+    `ticket/<id>` branch per ticket (kept after the merge)."""
+    repo = codr_dir / "projects" / project
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "app.py").write_text(f"name = '{project}'\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=u", "-c", "user.email=u@x", "commit", "-qm", "work")
+    for t in tickets:
+        _git(repo, "branch", f"ticket/{t}")
+
+
+@pytest.fixture
+def dt21(boxes, action_log, monkeypatch):
+    from tests.stagr.test_sandbox_net import FakeNode
+    monkeypatch.setattr(global_config, "PVE_TOOLS_ENABLED", True)
+    node = FakeNode()
+    _, _, stagr_dir, codr_dir = boxes
+    _codr_project(codr_dir, "notes", ["CD-003"])
+    _codr_project(codr_dir, "saver", ["CD-007"])
+    _attempted(action_log, "CD-007", "pass")
+    _attempted(action_log, "CD-003", "fail")
+    return StagrToolHandler(node, node, memory_manager=action_log), node, stagr_dir  # type: ignore[arg-type]
+
+
+async def test_copy_to_dt21_takes_the_latest_tickets_project_and_turns_lan_back_off(dt21):
+    handler, node, stagr_dir = dt21
+    result = await handler._copy_codr_to_dt21()
+    assert result["status"] == "ok", result
+    assert result["ticket"] == "CD-003" and result["project"] == "notes"
+    assert (stagr_dir / "dt21" / "notes-CD-003" / "app.py").read_text() == "name = 'notes'\n"
+    assert not (stagr_dir / "dt21" / "notes-CD-003" / ".git").exists()
+    assert node.on[("stagr", "lan")] is False and "off again" in result["message"]
+    again = await handler._copy_codr_to_dt21()
+    assert again["status"] == "error" and "already exists" in again["message"]
+    assert node.on[("stagr", "lan")] is False
+
+
+async def test_copy_to_dt21_leaves_lan_on_when_it_was_on(dt21):
+    handler, node, _ = dt21
+    node.on[("stagr", "lan")] = True
+    assert (await handler._copy_codr_to_dt21())["status"] == "ok"
+    assert node.on[("stagr", "lan")] is True
+
+
+async def test_copy_to_dt21_refuses_while_wan_is_on(dt21):
+    handler, node, stagr_dir = dt21
+    node.on[("stagr", "wan")] = True
+    result = await handler._copy_codr_to_dt21()
+    assert result["status"] == "error" and "WAN is on" in result["message"]
+    assert not node.on.get(("stagr", "lan")) and not (stagr_dir / "dt21").exists()
+
+
+async def test_copy_to_dt21_with_no_ticket_yet(boxes, action_log):
+    result = await StagrToolHandler(memory_manager=action_log)._copy_codr_to_dt21()
+    assert result["status"] == "error" and "has not finished a ticket" in result["message"]

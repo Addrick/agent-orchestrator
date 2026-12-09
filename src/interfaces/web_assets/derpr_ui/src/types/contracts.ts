@@ -530,6 +530,7 @@ export type InfraAction =
   | { action: 'set_active_model'; name: string }
   | { action: 'reboot_node' }
   | { action: 'set_sandbox_net'; box: 'codr' | 'stagr'; zone: 'lan' | 'wan'; state: 'on' | 'off'; confirm?: boolean }
+  | { action: 'copy_codr_to_dt21' }
 
 /** The handler's own result dict — `status` plus whatever the tool returned. */
 export interface InfraActionResult {

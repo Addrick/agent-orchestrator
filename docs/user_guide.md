@@ -1123,6 +1123,18 @@ only thing that talks to both:
   re-run `dp465-dt21-share.ps1` as admin**, or the account can read it. With
   LAN off, touching the folder fails with "Host is down" after about 30
   seconds; nothing else in the setup box's workdir is affected.
+- **Copying codr's latest work to dt21 (DP-532).** The INFRA panel's SANDBOX
+  NETWORK section has a **copy codr's latest work to dt21** button, so you
+  don't need the setup agent for it. It takes the ticket codr finished most
+  recently (passed or failed), finds the project it belongs to on codr's box,
+  and copies that project (`projects/<project>/`, its main branch as checked
+  out, `.git` left behind) into the dt21 folder as `<project>-<ticket>`, e.g.
+  `C:\stagr-share\notes-CD-014`. If the setup box's LAN is off, the button
+  turns it on for the copy and off again afterwards; if it was already on, it
+  stays on. It refuses while the setup box's WAN is on (LAN and WAN together
+  is the case the switches warn about); turn WAN off and click again. A copy
+  never overwrites: if that folder is already there, it says so and copies
+  nothing, so delete or rename the old one first.
 - **The setup agent** is the opt-in persona `stagr`
   (`config/optional_personas/stagr.json`), on `model local` by default. You work
   with it directly. Its `stagr_shell` runs bash on the setup box **without

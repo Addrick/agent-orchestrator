@@ -1086,7 +1086,7 @@ async def test_a_reopened_ticket_carries_on_in_its_session(fake, tmp_path):
     ticket session, and its prompt says the branch's work is kept."""
     _task(tmp_path, "01-a", text="max_seconds: 10\n\nBuild it.")
     fake.shell_output = _shell()
-    agent, router = _agent(tmp_path, max_turn_seconds=604800)
+    agent, router = _agent(tmp_path, max_turn_seconds=604800, min_turn_seconds=0)
     await agent.deploy()
     sid = _session(fake, "01-a")
     _tool_step(fake, sid)
