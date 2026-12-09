@@ -4,8 +4,8 @@ Eight tools behind the ``proxmox`` service binding:
 
 - ``pve_status``      (read):  node uptime + `pct list` + `qm list`, both raw and
   parsed into a structured guest inventory (DP-327).
-- ``list_models``     (read):  koboldcpp units discovered on the GPU CT + which
-  one is active (DP-332).
+- ``list_models``     (read):  koboldcpp and Radiance units discovered on every
+  running model CT + which one is active (DP-332, DP-534).
 - ``gpu_status``      (read):  live VRAM total/used/free per card, straight from
   the GPU CT's sysfs (DP-332).
 - ``reboot_node``     (WRITE, irreversible → parked): reboot the metal.
@@ -76,7 +76,11 @@ _GUEST_CLI = {"ct": "pct", "vm": "qm"}
 #: 2. Its character class is deliberately narrower than ``ssh._FORBIDDEN``
 #:    permits, because a discovered unit name is a remote value that we then send
 #:    back over SSH as an argv element.
-_UNIT_RE = re.compile(r"koboldcpp-([A-Za-z0-9._-]+)\.service")
+#:
+#: DP-534: Radiance units (``radiance-<name>.service`` on CT103, from
+#: ``services/radiance/radiance-model.service.in``) match too. Group 1 is the
+#: engine, group 2 the name.
+_UNIT_RE = re.compile(r"(koboldcpp|radiance)-([A-Za-z0-9._-]+)\.service")
 
 #: koboldcpp's own default listen port. A unit whose ExecStart names no
 #: ``--port`` binds this one, so the default carries as much weight as a parsed
@@ -149,6 +153,35 @@ def _flag_int(tokens: List[str], flag: str) -> Optional[int]:
         return int(raw)
     except ValueError:
         return None
+
+
+def _mount_source(tokens: List[str]) -> Optional[str]:
+    """The ``src=`` of a ``--mount type=bind,src=<file>.rad,...`` in a docker argv, else None.
+
+    A Radiance unit (DP-534) names its model this way, not with ``--model``:
+    Radiance 2.x takes only ``--config``, and a ``--mount`` bind of a missing
+    file makes docker refuse to start rather than create an empty directory.
+    """
+    for i, token in enumerate(tokens):
+        value = tokens[i + 1] if token == "--mount" and i + 1 < len(tokens) else (
+            token[len("--mount="):] if token.startswith("--mount=") else None)
+        if not value:
+            continue
+        fields = dict(part.split("=", 1) for part in value.split(",") if "=" in part)
+        src = fields.get("src") or fields.get("source")
+        if src and src.endswith(".rad"):
+            return src
+    return None
+
+
+def _model_hosts() -> List[str]:
+    """The model CTs, from ``PVE_MODEL_HOST_VMID`` (comma-separated since DP-534)."""
+    return [_validate_vmid(v) for v in str(global_config.PVE_MODEL_HOST_VMID).split(",") if v.strip()]
+
+
+def _engine_of(unit: str) -> str:
+    match = _UNIT_RE.fullmatch(unit)
+    return match.group(1) if match else "unknown"
 
 
 def _validate_vmid(vmid: str) -> str:
@@ -410,8 +443,27 @@ class ProxmoxToolHandler:
                 continue
             match = _UNIT_RE.fullmatch(tokens[0])
             if match:
-                units[match.group(1)] = tokens[0]
+                units[match.group(2)] = tokens[0]
         return {"status": "ok", "units": units}
+
+    async def _discover_hosts(
+        self,
+    ) -> Tuple[Dict[str, Dict[str, str]], Dict[str, str]]:
+        """``_discover_units`` on every model CT (DP-534).
+
+        Returns ``(units by vmid, why-not by vmid)``. A stopped CT is the normal
+        case here, not a failure: one R9700 means at most one of them runs.
+        """
+        hosts = _model_hosts()
+        found = await asyncio.gather(*(self._discover_units(v) for v in hosts))
+        by_host: Dict[str, Dict[str, str]] = {}
+        unavailable: Dict[str, str] = {}
+        for vmid, res in zip(hosts, found):
+            if res.get("status") == "ok":
+                by_host[vmid] = res["units"]
+            else:
+                unavailable[vmid] = str(res.get("message") or _detail(res))
+        return by_host, unavailable
 
     # -- unit inspection helpers ---------------------------------------------
 
@@ -448,7 +500,7 @@ class ProxmoxToolHandler:
             }
         toks = (res.get("stdout") or "").split()
         return {
-            "model": _flag_value(toks, "--model"),
+            "model": _flag_value(toks, "--model") or _mount_source(toks),
             "port": _flag_value(toks, "--port") or _KCPP_PORT,
             "contextsize": _flag_int(toks, "--contextsize"),
             "quantkv": _flag_int(toks, "--quantkv"),
@@ -516,6 +568,20 @@ class ProxmoxToolHandler:
         return out
 
     @staticmethod
+    def _tiers_for(
+        spec: Dict[str, Any], tiers: Optional[Dict[str, Dict[str, Any]]]
+    ) -> Dict[str, Dict[str, Any]]:
+        """``tiers`` for a gguf unit, ``{}`` for a Radiance ``.rad`` one.
+
+        ``derpr-model-tier`` knows ggufs only (DP-340). A ``.rad`` model is not
+        in its listing, so with tiering live it would read as "in neither tier"
+        and be hidden; ``{}`` sends it down the presence-check path instead.
+        """
+        if str(spec.get("model") or "").endswith(".rad"):
+            return {}
+        return tiers or {}
+
+    @staticmethod
     def _gguf_basename(spec: Dict[str, Any]) -> str:
         """The bare filename from a unit's ``--model`` path, or ``""``."""
         path = spec.get("model")
@@ -545,6 +611,7 @@ class ProxmoxToolHandler:
         if spec["port"] != _KCPP_PORT:
             return None
         is_active = ["pct", "exec", vmid, "--", "systemctl", "is-active", unit]
+        tiers = self._tiers_for(spec, tiers)
         if tiers:
             # Tiering is live. A gguf in neither tier does not exist at all, and
             # a unit pointing at it would still take :5001 down (DP-264), so that
@@ -570,6 +637,7 @@ class ProxmoxToolHandler:
         ).strip()
         row: Dict[str, Any] = {
             "name": name, "unit": unit, "state": state, "tier": tier,
+            "engine": _engine_of(unit), "host_vmid": vmid,
         }
         if pinned:
             row["pinned"] = True
@@ -660,28 +728,35 @@ class ProxmoxToolHandler:
         logger.info("Tool list_models")
         if not self._enabled():
             return _err("Proxmox tools are disabled (set PVE_TOOLS_ENABLED=true).")
-        vmid = global_config.PVE_MODEL_HOST_VMID
         # Discovered, not configured (DP-332): a unit installed on the box since
         # the last deploy is listed, and a unit that has been removed simply is
         # not. Neither direction needs anyone to remember to edit config.
-        discovered = await self._discover_units(vmid)
-        if discovered.get("status") != "ok":
-            return discovered
+        # DP-534: on every model CT that is running; a stopped one is reported,
+        # not fatal, unless none answers at all.
+        by_host, unavailable = await self._discover_hosts()
+        if not by_host:
+            return _err("; ".join(unavailable.values()))
         # Surface only what `set_active_model` could actually switch to: a unit
-        # that binds :5001 and whose gguf is on disk. `_model_row` carries the
-        # reasoning for each omission.
-        units: Dict[str, str] = discovered["units"]
-        specs, tiers = await asyncio.gather(
-            self._unit_specs(vmid, units), self._tier_inventory()
-        )
-        rows = await asyncio.gather(*(
-            self._model_row(vmid, name, units[name], specs[name], tiers)
-            for name in sorted(units)
-        ))
-        models = [row for row in rows if row is not None]
+        # that binds :5001 and whose model file is on disk. `_model_row` carries
+        # the reasoning for each omission.
+        tiers = await self._tier_inventory()
+
+        async def host_rows(vmid: str, units: Dict[str, str]) -> List[Optional[Dict[str, Any]]]:
+            specs = await self._unit_specs(vmid, units)
+            return list(await asyncio.gather(*(
+                self._model_row(vmid, name, units[name], specs[name], tiers)
+                for name in sorted(units)
+            )))
+
+        per_host = await asyncio.gather(*(host_rows(v, u) for v, u in by_host.items()))
+        models = [row for rows in per_host for row in rows if row is not None]
         result: Dict[str, Any] = {
-            "status": "ok", "host_vmid": vmid, "models": models,
+            "status": "ok", "host_vmid": ",".join(by_host), "models": models,
         }
+        if unavailable:
+            result["unavailable"] = [
+                {"host_vmid": v, "reason": why} for v, why in unavailable.items()
+            ]
         if tiers:
             # Say it in the result, not in a persona prompt: the cost of
             # picking a cold model is only knowable from values this call just
@@ -718,7 +793,18 @@ class ProxmoxToolHandler:
         logger.info("Tool gpu_status")
         if not self._enabled():
             return _err("Proxmox tools are disabled (set PVE_TOOLS_ENABLED=true).")
-        vmid = global_config.PVE_MODEL_HOST_VMID
+        # DP-534: the card's sysfs is the host's, so any running model CT reads
+        # the same numbers. The first one that answers is used.
+        failures: List[str] = []
+        for vmid in _model_hosts():
+            res = await self._gpu_status_on(vmid)
+            if res.get("status") == "ok":
+                return res
+            failures.append(str(res.get("message")))
+        return _err("; ".join(failures))
+
+    async def _gpu_status_on(self, vmid: str) -> Dict[str, Any]:
+        """``gpu_status`` read through one CT."""
         listing = await self._run(["pct", "exec", vmid, "--", "ls", "/sys/class/drm"])
         if listing.get("status") != "ok":
             return _err(
@@ -841,6 +927,7 @@ class ProxmoxToolHandler:
         "refuse" — *cold*, meaning the weights exist but on the archive disk, so
         the swap is possible after a promotion rather than impossible.
         """
+        tiers = self._tiers_for(spec, tiers)
         if tiers:
             entry = tiers.get(self._gguf_basename(spec))
             if entry is None:
@@ -931,25 +1018,51 @@ class ProxmoxToolHandler:
             )
         return None
 
+    async def _locate_model(self, name: str) -> Dict[str, Any]:
+        """``{"vmid", "units"}`` for the CT whose unit ``name`` is, or an error (DP-534)."""
+        by_host, unavailable = await self._discover_hosts()
+        if not by_host:
+            return _err("; ".join(unavailable.values()))
+        owners = [v for v, host_units in by_host.items() if name in host_units]
+        if not owners:
+            known = "; ".join(f"CT {v} has: {sorted(u)}" for v, u in by_host.items())
+            stopped = (
+                f". Models in a stopped CT are not listed ({'; '.join(unavailable.values())})"
+                if unavailable else ""
+            )
+            return _err(f"unknown model {name!r}; {known}{stopped}")
+        if len(owners) > 1:
+            return _err(
+                f"{name!r} names a unit on CT {' and CT '.join(owners)}; not switching."
+            )
+        vmid = owners[0]
+        # DP-534: a swap stays inside one CT. Moving the R9700 to another CT is
+        # stop_guest + start_guest, each parked on its own -- never a side
+        # effect of this call, which is approved as "swap a model".
+        others = [v for v in by_host if v != vmid]
+        if others:
+            return _err(
+                f"{name!r} is on CT {vmid}, but CT {', '.join(others)} is also "
+                "running, and the R9700 serves one engine at a time. Not "
+                f"switching. Move the GPU first: stop_guest CT {', '.join(others)}, "
+                f"then set_active_model again (CT {vmid} is already running)."
+            )
+        return {"vmid": vmid, "units": by_host[vmid]}
+
     async def _set_active_model(self, name: str) -> Dict[str, Any]:
         logger.info("Tool set_active_model: %s", name)
         if not self._enabled():
             return _err("Proxmox tools are disabled (set PVE_TOOLS_ENABLED=true).")
-        vmid = global_config.PVE_MODEL_HOST_VMID
-        discovered = await self._discover_units(vmid)
-        if discovered.get("status") != "ok":
-            return discovered
-        units = discovered["units"]
+        located = await self._locate_model(name)
+        if "status" in located:
+            return located
+        vmid, units = located["vmid"], located["units"]
         # `name` is a lookup key and nothing else — what reaches SSH is the
         # discovered unit, which matched `_UNIT_RE`. Nothing the model typed ever
         # becomes an argv element, which is what keeps this tool's
         # `exfil_capable: False` claim true now that the units are discovered
         # rather than pinned in config.
-        target = units.get(name)
-        if target is None:
-            return _err(
-                f"unknown model {name!r}; CT {vmid} has: {sorted(units)}"
-            )
+        target = units[name]
         specs, tiers = await asyncio.gather(
             self._unit_specs(vmid, units), self._tier_inventory()
         )

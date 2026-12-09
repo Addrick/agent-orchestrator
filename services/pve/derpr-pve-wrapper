@@ -38,6 +38,7 @@ n=${#a[@]}
 vmid='^[0-9]+$'
 unit='^[A-Za-z0-9._@-]+$'
 gguf='^/opt/koboldcpp/models/[A-Za-z0-9._-]+\.gguf$'
+rad='^/srv/models/rad/[A-Za-z0-9._-]+\.rad$'  # CT103's Radiance models (DP-534)
 vram='^/sys/class/drm/card[0-9]+/device/mem_info_vram_(total|used)$'
 # DP-265 install arguments. These mirror, character for character, the gates in
 # src/huggingface/handler.py and in derpr-model-install itself. Three copies is
@@ -132,7 +133,7 @@ case "${a[0]:-}" in
         esac
       fi
       if [ "${a[4]:-}" = test ] && [ "${a[5]:-}" = -f ] && [ "$n" -eq 7 ] \
-         && [[ "${a[6]}" =~ $gguf ]]; then allow; fi
+         && { [[ "${a[6]}" =~ $gguf ]] || [[ "${a[6]}" =~ $rad ]]; }; then allow; fi
       # DP-332 gpu_status: discover the DRM card, then read its VRAM counters.
       if [ "${a[4]:-}" = ls ] && [ "$n" -eq 6 ] \
          && [ "${a[5]}" = /sys/class/drm ]; then allow; fi
