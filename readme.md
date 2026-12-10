@@ -9,8 +9,8 @@ An async, provider-agnostic LLM orchestration engine for chatbot automation: IT 
 - **Chat orchestration.** One `ChatSystem` brokers requests across seven providers (OpenAI, Anthropic, Google Gemini/Gemma, a local KoboldCPP or Strata server over OpenAI chat-completions, the `agy` and Claude Code CLIs, and an `opencode serve` session — DP-448). Streaming-first: token deltas, tool calls, and tool results all flow through a single event stream.
 - **Multi-interface.** Discord bot (primary), Gmail (PoC), Zammad agents, and a FastAPI web portal (React, at `/derpr`) with persona CRUD, DB-as-source history, version chevrons for regenerations, and engine-side prompt/budget management on the OAI route.
 - **Persona system.** Stateful LLM configs with `ExecutionMode` (AUTONOMOUS / CONFIRM) and `MemoryMode` (CHANNEL_ISOLATED, SERVER_WIDE, PERSONAL, GLOBAL, TICKET_ISOLATED). Runtime-mutable through `set` commands; persisted to `data/personas.json`.
-- **Tool loop.** JSON-schema tools dispatched via `ToolManager`, budgeted at 15 executed tool calls per request by default (plus a 25-round-trip runaway guard; a persona can set its own budget, 1–100, and its guard moves with it — DP-428), with read/write classification, service-binding gating, and a per-tool off · allow · ask policy as the only approval gate — `ask` parks the call for a human, `allow` runs it; writes default to `ask`, regardless of execution mode (DP-497).
-- **Autonomous agents.** Background workers on interval schedules: `ZammadBot` (multi-stage triage via system personas), `DispatchAgent` (priority + notification routing), `ReminderAgent` (open-ticket nudges), `ManagrAgent` (triage manager that emits human-approved proposals), `SqliteConsolidator` (segment + summarize + embed, SQLite backend only). Also: the `fixr` self-edit supervisor, Proxmox and HuggingFace model-management tools, an MCP client and bridge, and an optional voice pipeline — see `docs/architecture/overview.md`.
+- **Tool loop.** JSON-schema tools dispatched via `ToolManager`, budgeted at 15 executed tool calls per request by default (plus a 25-round-trip runaway guard; a persona can set its own budget — any whole number ≥ 1, no upper cap since DP-513 — and its guard moves with it — DP-428), with read/write classification, service-binding gating, and a per-tool off · allow · ask policy as the only approval gate — `ask` parks the call for a human, `allow` runs it; writes default to `ask`, regardless of execution mode (DP-497).
+- **Autonomous agents.** Background workers on interval schedules: `ZammadBot` (multi-stage triage via system personas), `DispatchAgent` (priority + notification routing), `ReminderAgent` (open-ticket nudges), `ManagrAgent` (triage manager that emits human-approved proposals), `CodrAgent` (runs codr `CD-NNN` tickets on the opencode server), `SqliteConsolidator` (segment + summarize + embed, SQLite backend only). Also: the `fixr` self-edit supervisor, Proxmox and HuggingFace model-management tools, an MCP client and bridge, and an optional voice pipeline — see `docs/architecture/overview.md`.
 - **Tiered memory.** Sliding-window history from SQLite plus semantic recall via either `SqliteSemanticBackend` (default, sqlite-vec) or `HindsightBackend` (alpha, REST to a Dockerised hindsight + pgvector). Engine-side recall is routed through the `MemoryBackend` ABC; transcript layer (logging, suppression, edit/version history, audit) stays on `MemoryManager`.
 
 ## Architecture
@@ -83,7 +83,8 @@ src/
   app_manager.py         Top-level lifecycle
   main.py                Startup wiring
 config/                  global_config.py, default_personas.json,
-                         system_personas.json, agents.json
+                         system_personas.json, agents.json, optional_personas/
+                         (codr, hypr, stagr), codr_tasks/, codr_workspace/
 docs/                    user_guide.md (user-facing spec), architecture/
 memory/                  (gitignored) private notes repo, absent from a public clone
 tests/                   tiered pytest suite (docs/testing.md)

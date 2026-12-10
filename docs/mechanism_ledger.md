@@ -49,8 +49,8 @@ Verified against `066d08d` (2026-08-23). **Re-checked 2026-09-17 at `7b87083`** 
 tickets merged since (DP-360–365) are infra, eval-harness and error-message changes that do
 not touch mechanism families A–F, and `python scripts/arch_audit.py similar concepts`
 surfaces no near-duplicate pair that `capability_map.md` has not already classified. ⚠️ That
-is a **probe**, not a regeneration — see the caveat at the foot of this file: the ledger calls
-itself "regenerated, not maintained" and **no regeneration script exists**. `arch_audit.py`
+is a **probe**, not a regeneration — see the caveat at the foot of this file: the ledger is
+hand-maintained (`CLAUDE.md` still says "regenerated from source") and **no regeneration script exists**. `arch_audit.py`
 works at the *name* level that this file's own false-positive section calls the wrong one.
 
 **Re-checked 2026-10-01 at `d1c514a`** (DP-252, 379, 382, 402–404, 406–410 merged since). Still a
@@ -323,7 +323,6 @@ why it never caught DP-343.
 
 **Closed:** **D1** — one node door as of DP-348 (see §D).
 
-> ⚠️ **Re-verify before acting on any row here.** This file is *regenerated*, not
-> maintained, so a row states what was true at its last regeneration. D1 sat in this
+> ⚠️ **Re-verify before acting on any row here.** This file is hand-maintained (no regeneration script exists — see the caveat at the top), so a row states what was true when it was last re-checked. D1 sat in this
 > list claiming "fixed, unmerged" for ten days after DP-348 merged. A1, B1, C1 and F1
 > were each re-confirmed live in `origin/master` on 2026-09-03; D1 was not.
