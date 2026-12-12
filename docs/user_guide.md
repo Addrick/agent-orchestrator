@@ -936,8 +936,10 @@ You can **write in a ticket's channel**:
 - while the ticket runs, your message goes straight into its turn, and codr reads it
   at its next step. DERPR marks your message with a ✅ at once (delivered) instead of
   posting a reply; codr answers with `notify_adam` or in the turn itself, which you
-  see in the channel. In the portal the ✅ shows as the reply to your message until
-  you reload.
+  see in the channel. In the portal a notice under your message says it was
+  queued into the running task (DP-541), until you dismiss it, send again or reload. If
+  codr is in a long command, nothing more happens until that command ends; regenerating
+  only queues another copy.
 - when it is idle, the message starts an ordinary turn in that ticket's session.
   Only that turn's final reply is saved in the channel, not its steps (it is your
   chat, not one of DERPR's turns).
