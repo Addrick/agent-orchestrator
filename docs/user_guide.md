@@ -172,10 +172,10 @@ If the backend stops answering, the line turns amber and reads `backend unreacha
 
 - **Host strip** — node uptime and load, and VRAM used / total on each GPU card, with a refresh button and the time of the last read. Reads refresh every 15 s while the view is open and stop when you leave it.
 - **Guests** — every container and VM with its vmid, name, kind and status (and a lock, if Proxmox reports one). A running guest offers **stop** and **reboot**; a stopped one offers **start**.
-- **Models** — every model `list_models` reports as switchable on `:5001`, with its tier (`hot` / `cold`), its state, and which one is active. Any other row offers **activate**. A cold model promotes first, so activation returns `promoting` and takes minutes; the confirm prompt says so, and hovering the tier pill explains it.
+- **Models** — every installed model that can serve `:5001`, on **every inference engine**: koboldcpp (CT101), Strata (CT102, two builds) and Radiance (CT103). Each row shows the model, its engine and container, its file and size, its tier (`hot` / `cold`), context size and KV precision, and its state. A stopped container's models are listed too, with a line above the table saying when they were last read. Any row that is not active offers **activate**, whichever container it lives in (DP-538): the confirm names the containers that go down and come up, and the swap then runs as a job (below). A unit that cannot start is named under the table with the reason, such as a missing model file. A cold koboldcpp model promotes first, so activation returns `promoting` and takes minutes; the confirm prompt says so, and hovering the tier pill explains it.
 - **reboot node** — at the foot of the guest list, separate from the per-guest buttons.
 - **Install a model (DP-536)** — `hypr`'s HuggingFace provisioning (`hf_search`, `hf_files`, `install_model`, `install_status`) as a form, so a preset model can be added without a conversation. Type a search (only repos tagged `gguf` are returned — the official upstream repo of a model never is; pick the community quant whose `base_model:` tag matches) and pick a repo; its gguf files are listed with size and sha256 (a file with no sha256 cannot be installed, and neither can one part of a split gguf, marked `split` — the installer downloads a single file). Pick a file, then give the unit a **name** (lowercase letters, digits, dashes — it becomes `koboldcpp-<name>.service`), a **context size** (default 8192) and a **KV precision** (`q8` usual, `f16` only with room to spare, `q4` only when nothing else fits). The current VRAM free/total sits beside the form; size against a model already in the list of similar weight rather than by arithmetic. **install** asks for the usual inline confirm, naming the repo, file, bytes and sha256, then starts the download on the node. The approved sha256 goes with the request: if the file changed on HuggingFace in between, nothing is installed and the panel says so; otherwise the result line shows the digest enforced.
-- **Install jobs** — every install the panel started, and every cold-model promotion an **activate** started, is listed with its state (`running` / `done` / `failed`), step, bytes downloaded and, on failure, the reason. Running jobs re-read every 15 s with the rest of the panel; **check** re-reads one now and **forget** drops it from the list (the job on the node is unaffected). The list is kept in this browser only. A finished install lands **disabled**: it shows up in **Models** on the next read, and switching `:5001` to it is a separate **activate**. A finished promotion likewise needs **activate** again.
+- **Model jobs** — every install, activation and cold-model promotion the panel started is listed with its state (`running` / `done` / `failed`), step, bytes downloaded and, on failure, the reason. Running jobs re-read every 15 s with the rest of the panel; **check** re-reads one now and **forget** drops it from the list (the job on the node is unaffected). The list is kept in this browser only. A finished install lands **disabled**: it shows up in **Models** on the next read, and switching `:5001` to it is a separate **activate**. A finished promotion likewise needs **activate** again. A finished **activation** means `:5001` answered with the model loaded, and shows the VRAM it took; a failed one says which step failed and whether the previous model is back.
 
 Every action needs the operator token (it is a `POST`, so the [control plane](#portal-control-plane-dp-277) gates it), and every action asks for an inline confirm naming exactly what it will do before it runs — `stop_guest` is a hard power-off, `set_active_model` takes `:5001` down while the new model loads, and stopping the guest that hosts derpr stops this portal. The click **is** the approval: unlike a `hypr` request, a panel action is not parked, because the human who would approve the park is the one who clicked. Each action is recorded in the audit log (`infra_action`, with the tool, its arguments and the result status). Without a token the panel is read-only and the buttons are disabled with a hint to paste one.
 
@@ -1391,7 +1391,7 @@ What it can do:
   `gpu_status`.
 - **Power** — "restart the GPU container", "stop the idle VM", "reboot the whole box".
   Guests are addressable by name; see [Addressing a guest by name](#addressing-a-guest-by-name).
-- **koboldcpp** — "switch :5001 to gemma" → `set_active_model`.
+- **Models** — "switch :5001 to gemma" → `set_active_model`, on any engine.
 
 It is `AUTONOMOUS` on purpose: the execution mode is not what protects you here —
 its tools' ask state is ([Allow vs ask](#allow-vs-ask)), and that applies regardless of mode. Making it `CONFIRM` would
@@ -1401,7 +1401,7 @@ only add a second prompt in front of the same park.
 node, as are the services around it, so `stop_guest`/`reboot_guest` against that
 guest — and `reboot_node` always — take derpr down mid-conversation along with
 the approval gate that parks these very actions, and `set_active_model` can cut
-off derpr's own inference if it is served by the node's koboldcpp. Nothing in the
+off derpr's own inference if it is served by the node. Nothing in the
 toolset refuses a self-directed power-off; the persona prompt names the guest it
 lives inside so it has to say what an action costs before proposing it. Read the
 park prompt with that in mind.
@@ -1409,39 +1409,35 @@ park prompt with that in mind.
 `hypr` is inert unless `PVE_TOOLS_ENABLED=true` and the pve SSH key is mounted;
 without those, every tool call returns a "disabled" error rather than attempting
 SSH. `set_active_model` only switches between models already installed on the GPU
-container. It does not need to be told which those are: the model list is
+containers. It does not need to be told which those are: the model list is
 enumerated from the container's own systemd units on every call, so a model you
 install by hand shows up in `list_models` immediately, with no config edit and no
 redeploy. Write the unit however you like — `--model <path>` and
 `--model=<path>` are both read — and give it a `--port` if it is not meant to
 serve `:5001`, which keeps it out of the swap set entirely.
 
-**More than one model container (DP-534).** `PVE_MODEL_HOST_VMID` is a comma-separated
-list (default `101,102,103`: CT101 koboldcpp, CT102 Strata, CT103 Radiance). `list_models` reads
-every one of them that is running and tags each row with its `host_vmid` and `engine`
-(`koboldcpp` for `koboldcpp-<name>.service`, `radiance` for `radiance-<name>.service`). A stopped
-container is listed under `unavailable`, not treated as an error. Radiance units name their model
-in a `--mount type=bind,src=<.rad file>,…` argument, which is how the tools check that the file is
-on disk. Strata (CT102) has no per-model units, so it lists no rows, but a running CT102 still
-counts as holding the GPU. `gpu_status` reads the card through whichever listed container is running.
+**One model list, three containers (DP-538).** CT101 runs koboldcpp, CT102 Strata (two
+builds: `strata-flashnext` and `strata-q4lite`, for different model families) and CT103
+Radiance. They share one GPU, so one runs at a time, but their models are one list: every row
+carries its `engine` and `host_vmid`, and any of them can be activated.
 
-`set_active_model` swaps only inside the container that is running. If the target model lives in a
-stopped container, or another listed container is also running, it refuses and says which guests to
-stop and start: moving the GPU between containers is `stop_guest` then `start_guest`, each parked
-for approval on its own, never a side effect of a model swap.
+- **Activating a model in another container moves the GPU.** The current container is shut
+  down, the other one is started, every other model unit in it is stopped, and the target is
+  loaded. It is one approval, and the approval card says which containers go down and come up.
+  You do not need `stop_guest` / `start_guest` first.
+- **If the new model does not come up, the old one is put back**, container included. The job
+  then reads `failed` with `previous: restored`. `not_restored` means nothing serves `:5001`
+  and someone has to look.
+- **A stopped container's models are the ones seen when it last ran.** They cannot change while
+  it is stopped. A container that has never run since this was installed has to be started once.
+- **Two engines may use the same model name.** The tool then asks for the unit, for example
+  `strata-qwen4` instead of `qwen4`.
+- The model file is checked on disk before anything is stopped, including every part of a
+  split gguf and, for Strata, its pack and drafter.
 
-Only one inference engine runs on the GPU at a time. If the other inference container
-is already serving (CT101, CT102 and CT103 share the card), a model will not start: the
-swap comes back as an error saying another engine holds the GPU, and `:5001` stays
-with the engine that holds it. Stop that container or engine first, then swap again.
-
-- **Provision (DP-265)** — "find me a smaller gemma quant" → `hf_search` /
-  `hf_files`, then `install_model` downloads it onto the model host and writes a
-  **disabled** unit for it. See [HuggingFace Model Tools](#huggingface-model-tools-requires-service_bindings-huggingface).
-  This is the second binding `hypr` holds, and deliberately the only one: it
-  provisions models onto the very node `proxmox` operates, so it is the same
-  blast radius rather than a new one. It needs `HF_TOOLS_ENABLED=true` and the
-  node-side script from `services/pve/` deployed.
+Only models on these three engines count. Which container runs what is a registry file on the
+node (`services/pve/engines.json`), not a derpr setting; `PVE_MODEL_HOST_VMID` now only says
+which containers `gpu_status` may read the card through.
 
 ### System Personas
 
@@ -1998,13 +1994,13 @@ allow/ask setting ([Allow vs ask](#allow-vs-ask)).
 | Tool | Type | Description |
 |------|------|-------------|
 | `pve_status` | Read | Node uptime plus every guest as **structured data** — `vmid`, `name`, `kind` (`ct`/`vm`), `status`, `lock` — alongside the raw `pct list` / `qm list` text. This is the infra-topology audit: one call answers "what exists and what's up". |
-| `list_models` | Read | koboldcpp models for `:5001` that are **immediately available**, and which one is active. The list is **discovered**, not configured — every `koboldcpp-<name>.service` on the GPU container is enumerated per call, so a unit installed since the last deploy appears and a removed one disappears, with no config to keep in sync. Two kinds of unit are omitted: one whose model file is missing from disk (it can't be loaded), and one whose `ExecStart` binds a port other than `:5001` (it isn't a model this tool can swap to — an embedding or draft server, say). What you see here is exactly what `set_active_model` will act on. Each row also carries the `contextsize` its unit is configured with — the box's own evidence about what this card holds, since a unit that has been serving `:5001` has demonstrated that context fits — and `quantkv`, the KV precision it runs with, which is what makes two units comparable as anchors (a lower-precision cache fits more context in the same VRAM). Both are read from the unit file, and the unit file is what runs: since DP-364 every flag is written into the unit at install and nothing rewrites it at exec. Both are omitted rather than sent as null when the unit names no such flag. |
+| `list_models` | Read | Every model that can serve `:5001`, on every engine and container, and which one is active (`state: active`). The list is **discovered**, not configured: the node reads the model units of each container, so a unit installed since the last deploy appears and a removed one disappears. Each row has `name`, `unit`, `engine`, `host_vmid`, `file`, `size_bytes`, `tier`, `contextsize` and `quantkv`. The last two are the box's own evidence about what the card holds: a unit that has been serving `:5001` has demonstrated that its context fits, and two units compare as anchors only at the same KV precision. Both are omitted when the unit does not state them. `hosts` says which container is running and, for a stopped one, when its models were last read (`as_of`). A unit that could not start is in `skipped`, with the `problem`. A unit on a port other than `:5001` (an embedding or draft server) is not a model and is not shown. |
 | `gpu_status` | Read | Live VRAM per card on the GPU container, read straight from the card's sysfs: `vram_total_mib`, `vram_used_mib`, `vram_free_mib`. The card index is discovered too. **Mind which budget you are computing.** Free MiB is the headroom beside the model that is already loaded, so it is the right number for growing the *running* model's context. It is the wrong number for a swap: stopping the current unit releases everything it holds, so a `set_active_model` candidate is sized against total minus what stays resident. Size a swap against free MiB and you will rule out models that fit comfortably. Overcommitting does not raise an error — it spills to GTT and decode throughput roughly halves, so a unit that "started fine" can be why the box went slow. |
 | `reboot_node` | **Write (parked, irreversible)** | Reboot the metal — takes down every guest on it. Last resort. |
 | `reboot_guest` | **Write (parked)** | Reboot one guest, by `name` or by `vmid`. |
 | `start_guest` | **Write (parked)** | Start a stopped guest, by `name` or by `vmid`. |
 | `stop_guest` | **Write (parked)** | Hard-stop a running guest (power-off, not graceful shutdown), by `name` or by `vmid`. |
-| `set_active_model` | **Write (parked)** | Swap the active model on `:5001`: stops every other discovered `koboldcpp-<name>.service` that binds `:5001`, then enables+starts the target (only one may hold the port). Units serving another port are left alone. Pass a `name` from `list_models`. Two guards: if the target's model file isn't on disk it **refuses and leaves the current model running** (never takes `:5001` down); and if a unit that had to be stopped doesn't stop, the swap **aborts before enabling the target** and says so, rather than reporting a success the old model would go on contradicting. **It starts the swap, it does not finish it:** the result says `state: "loading"`, carries the gguf's size, and tells the model that `:5001` answers nothing until koboldcpp has read the whole file into VRAM — a minute or more. Readiness is not visible to these tools (`list_models` reports `systemctl is-active`, which is true from the moment the unit forks), so the note points at `gpu_status` VRAM instead. |
+| `set_active_model` | **Write (parked)** | Make one model the active one on `:5001`, whichever engine and container it lives in. Pass a `name` from `list_models`, or the row's `unit` when two engines share a name. The approval card says what stops and which containers go down and come up. **It starts the swap, it does not finish it:** the result says `state: "activating"` with a `job_id`, and the node does the rest. `install_status` reports `done` only once `:5001` answered with the model loaded. If the target's file is missing nothing is touched, and if the new model does not come up the previous one is put back. Units serving another port are left alone. A cold model returns `state: "promoting"` instead and does not swap. |
 
 #### Addressing a guest by name
 
@@ -2155,7 +2151,7 @@ the same node — there is no second credential and no second host.
 | `hf_search` | Read | Search HuggingFace for repos that publish gguf, most-downloaded first: repo id, downloads, likes, gated flag, tags. A hit means the *repo* is tagged as containing gguf, not that any particular file exists — follow up with `hf_files`. Results are third-party text, so this tool is flagged as producing untrusted content and taints the turn. |
 | `hf_files` | Read | One repo's gguf files with the exact **byte size** and **sha256** the Hub publishes for each. This is what you size a quant against (compare with `gpu_status`) and where the exact filename comes from. A file whose `sha256` is `null` — a non-LFS file, with no published digest — cannot be installed at all. |
 | `install_model` | **Write (parked)** | Download one gguf onto the model host and write a koboldcpp systemd unit for it. **The unit lands disabled and is not started**, and the bytes land straight in `/srv/models`, the dedicated models disk koboldcpp serves from (DP-416), so the model is servable — `set_active_model` swaps to it with no promotion — as soon as the job reports `done`. That disk is separate from the guests' storage, so an install can never consume the space the running guests need. Takes `repo`, `file`, `name`, a required `kv_precision`, and an optional `contextsize`. Returns a `job_id` immediately; the download continues on the node. **`kv_precision` (DP-364)** is `q8` (the usual choice), `f16` (full precision, about twice the cache) or `q4` (half again, at a cost in output quality). There is no default: the persona proposes one and says why, the approval card shows it, and the node writes it into the unit as `--quantkv`. **The cache mode is not a choice** — the node reads it off the downloaded file. A **hybrid** model (one with recurrent/SSM layers, e.g. Qwen3.6/3.8) gets the checkpoint grid (`--smartcachegrid`), because its recurrent state can't be rewound and only a checkpoint lets an edit deep in a conversation skip reprocessing. A **dense** model gets conversation swap slots (`--smartcache`), because its cache already survives edits. Everything else in the unit is a box-wide constant (`--multiuser 1`, `--jinja --jinja_tools`, threads, batch size), and nothing rewrites the unit's flags afterwards. If the node can't read the file's architecture it writes no unit and fails the job with `cache_mode_unknown` — the verified file is kept, so a retry does not download it twice. |
-| `install_status` | Read | Poll one node job — an install, or a promotion started by `set_active_model`: `state` (running / done / failed), current step, bytes downloaded, and on failure a short fixed-vocabulary reason. Also reports what the node read out of the downloaded gguf: `n_layer` / `n_kv_head` / `head_dim`, and `ssm_layers` — the count of blocks holding a recurrent state instead of a KV cache, so a non-zero value means the model is a hybrid and gets the checkpoint grid — plus the `kv_precision` and `cache_mode` the unit was written with. On a finished job it adds a `note` telling you to **measure** the VRAM cost rather than calculate it: read `gpu_status` before the unit is first enabled and again after, and trust the difference. **It no longer computes a KV budget (DP-360)** — a total assembled from header terms has matched a real measurement on this box only by two errors cancelling (DP-344), so the measurement is the answer. The note is for installs only: a finished **promotion** copies weights to the SSD without creating a unit or choosing a contextsize, so it gets no sizing advice. Where the node determines the cache is not linear in context at all (windowed attention, per-layer KV heads) it says which, and that reason is relayed. |
+| `install_status` | Read | Poll one node job — an install, or an activation or promotion started by `set_active_model`: `state` (running / done / failed), current step, bytes downloaded, and on failure a short fixed-vocabulary reason. Also reports what the node read out of the downloaded gguf: `n_layer` / `n_kv_head` / `head_dim`, and `ssm_layers` — the count of blocks holding a recurrent state instead of a KV cache, so a non-zero value means the model is a hybrid and gets the checkpoint grid — plus the `kv_precision` and `cache_mode` the unit was written with. On a finished job it adds a `note` telling you to **measure** the VRAM cost rather than calculate it: read `gpu_status` before the unit is first enabled and again after, and trust the difference. **It no longer computes a KV budget (DP-360)** — a total assembled from header terms has matched a real measurement on this box only by two errors cancelling (DP-344), so the measurement is the answer. A finished **activation** reports the VRAM and GTT it measured; `reason: spilled_to_gtt` means part of the model did not fit and runs at about half speed. The note is for installs only: a finished **promotion** copies weights to the SSD without creating a unit or choosing a contextsize, so it gets no sizing advice. Where the node determines the cache is not linear in context at all (windowed attention, per-layer KV heads) it says which, and that reason is relayed. |
 
 #### What the approval card shows
 
@@ -2229,15 +2225,11 @@ does **not** hold the call open for the copy: a tool call that appears hung is o
 an agent will retry, and a retried model swap is how you get two promotions
 racing for the same hot-tier space.
 
-⚠️ **A hot swap does not block either — and it is not done when it returns.**
-`systemctl enable --now` on a `Type=simple` unit returns the instant koboldcpp
-is forked; koboldcpp then reads the entire gguf and uploads it to VRAM, and
-binds `:5001` only after that. So `set_active_model` on a hot model answers in
-seconds with `state: "loading"` and the file's size, while the model is minutes
-from serving. Nothing in the tool set can see the moment it becomes ready:
-`list_models` reports `systemctl is-active`, which says active from the fork
-onward. The nearest signal is `gpu_status` — VRAM used climbs to roughly the
-gguf's size and stops. Until it does, the swap is in progress, not finished.
+⚠️ **A hot swap does not block either, and it is not done when it returns.**
+`set_active_model` on a hot model answers in seconds with `state: "activating"` and a
+`job_id`. The node then stops the old model, switches containers if it has to, and loads the
+new one, which takes one to five minutes. Poll it with `install_status`: `done` means
+`:5001` answered and said its model is loaded, so that is the moment to call it live.
 
 **What gets evicted.** The hot tier makes room by removing the
 **least recently served** model first, and it only ever removes enough to fit
@@ -2316,7 +2308,10 @@ What you see, in the channel you talk to that persona in:
 - **A promotion finished** → the copy to the SSD is done and `:5001` is
   unchanged; if you were working towards making that model active, the persona
   calls `set_active_model` again to finish the swap.
-- **Either one failed** → you get the step and the fixed-vocabulary reason
+- **An activation finished** → `:5001` is serving the new model, and the persona says
+  so with the VRAM it took. If the model it replaced was the one running your
+  conversation, the reply comes from the new one.
+- **One of them failed** → you get the step and the fixed-vocabulary reason
   (`sha256_mismatch`, `hot_tier_full_all_pinned`, …) instead of silence, and the
   persona is told not to retry it on its own.
 

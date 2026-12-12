@@ -93,6 +93,11 @@ ssh root@<node> 'chmod 755 /usr/local/sbin/derpr-model-tier && bash -n /usr/loca
 scp services/pve/derpr-egress root@<node>:/usr/local/sbin/derpr-egress
 ssh root@<node> 'chmod 755 /usr/local/sbin/derpr-egress && bash -n /usr/local/sbin/derpr-egress'
 
+# 2d. model list + activate, every engine (DP-538). The repo name has a .py, the node name does not.
+scp services/pve/derpr_models.py root@<node>:/usr/local/sbin/derpr-models
+scp services/pve/engines.json root@<node>:/usr/local/share/derpr/
+ssh root@<node> 'chmod 755 /usr/local/sbin/derpr-models && derpr-models list'
+
 scp services/pve/koboldcpp-model.service.in root@<node>:/usr/local/share/derpr/
 scp services/pve/gguf_header.py root@<node>:/usr/local/share/derpr/
 ```
@@ -111,12 +116,28 @@ console.
 ### derpr checks the node's copies at startup (DP-418)
 
 Each derpr start hashes the `services/pve/` files baked into its image and asks the
-node for `sha256sum` of the six deployed paths above (the wrapper admits that one
+node for `sha256sum` of the eight deployed paths above (the wrapper admits that one
 exact argv and nothing else). Any stale, missing or unverifiable file is posted to
 the debug channel (agents.json `recipients.debug`, or `DISCORD_DEBUG_CHANNEL`). So after a merge that touches this directory, either deploy
 before the container restarts or expect that message, and after deploying, a
 container restart with no message is the confirmation. The path list lives in
 `src/proxmox/artifacts.py` `NODE_ARTIFACTS` and in the wrapper; change both or neither.
+
+### The engine registry (DP-538)
+
+`engines.json` says which container runs which engine. `derpr-models` reads it, and a new
+engine is one entry there plus its unit family in the wrapper's `munit`. Every unit it lists
+must carry the DP-421 `ExecCondition` line (see `koboldcpp-model.service.in`), which is what
+keeps a second engine off the GPU.
+
+A stopped container's models come from `/var/lib/derpr-models/units-<vmid>.json`, written each
+time the container is read while running. On a fresh node, start each inference container once
+and run `derpr-models list`. The GPU guard keeps its model from loading beside the live one.
+That start also records it as the container to boot after a node restart, so put
+`/var/lib/r9700/last-ct` back afterwards.
+
+`derpr-models` reads `JOBS_DIR` and `DERPR_CALLBACK_URL` from `/etc/default/derpr-model-install`.
+`journalctl -t derpr-models` has every swap, failure and rollback.
 
 ### Tiering prerequisites (DP-340)
 

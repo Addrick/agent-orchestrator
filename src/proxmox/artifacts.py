@@ -34,6 +34,8 @@ NODE_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("koboldcpp-model.service.in", "/usr/local/share/derpr/koboldcpp-model.service.in"),
     ("gguf_header.py", "/usr/local/share/derpr/gguf_header.py"),
     ("derpr-egress", "/usr/local/sbin/derpr-egress"),
+    ("derpr_models.py", "/usr/local/sbin/derpr-models"),
+    ("engines.json", "/usr/local/share/derpr/engines.json"),
 )
 
 #: ``COPY . .`` puts the repo at the image root, so the shipped copies sit

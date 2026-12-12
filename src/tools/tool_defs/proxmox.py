@@ -1,6 +1,6 @@
 """Proxmox management tools (service_binding: proxmox, DP-262).
 
-Node/guest power ops + koboldcpp model swap on :5001, executed over SSH to the
+Node/guest power ops + model swap on :5001, executed over SSH to the
 pve node. Destructive tools are ``is_write: True`` so the ConfirmationManager
 parks them for human approval regardless of persona execution mode;
 ``reboot_node`` is additionally ``irreversible``. Read tools (`pve_status`,
@@ -112,11 +112,15 @@ PROXMOX_TOOLS: List[Dict[str, Any]] = [
         "function": {
             "name": "list_models",
             "description": (
-                "List the koboldcpp models installed on the GPU container for its "
-                ":5001 endpoint, and which one is currently active. Read live off "
+                "List every installed model that can serve :5001, across all "
+                "inference engines (koboldcpp, Strata, Radiance) and the "
+                "containers they live in, and which one is active. Read live off "
                 "the box, so a model installed since the last deploy appears here. "
-                "Only one runs at a time. Use before set_active_model to see the "
-                "choices. Each row also carries the contextsize its unit is "
+                "Only one runs at a time. A stopped container's models are listed "
+                "too (its `hosts` row has as_of, when they were last read) and can "
+                "be activated directly. `skipped` holds units that cannot start, "
+                "with the problem. Use before set_active_model to see the "
+                "choices. A row also carries the contextsize its unit is "
                 "configured with, which is the box's own evidence about what "
                 "this card can hold: a unit that has been serving :5001 has "
                 "demonstrated its context fits, so a comparable model can be "
@@ -243,22 +247,25 @@ PROXMOX_TOOLS: List[Dict[str, Any]] = [
         "function": {
             "name": "set_active_model",
             "description": (
-                "Swap which koboldcpp model serves :5001 on the GPU container. "
-                "Disables the current model's service and enables+starts the "
-                "target's (only one can run at a time). Requires human approval. "
-                "Pass a name from list_models. STARTS the swap and returns "
-                "immediately with state='loading' — koboldcpp then spends a "
-                "minute or more reading the gguf into VRAM, and :5001 serves "
-                "nothing until it finishes. A cold-tier target returns "
-                "state='promoting' instead and does not swap at all. Read the "
-                "returned note before telling anyone the model is live."
+                "Swap which model serves :5001, on any engine. Stops the current "
+                "model and starts the target; when the target lives in another "
+                "container, the current container is shut down and the other one "
+                "started, so no separate stop_guest or start_guest is needed. "
+                "Requires human approval. Pass a name from list_models, or the "
+                "row's unit when two engines share a name. STARTS the swap and "
+                "returns immediately with state='activating' and a job_id; :5001 "
+                "serves nothing until it finishes, usually one to five minutes. "
+                "install_status reports state='done' only once :5001 answers with "
+                "the model loaded. If the model will not start, the previous one "
+                "is put back. A cold-tier target returns state='promoting' instead "
+                "and does not swap at all."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Friendly model name exactly as list_models reports it (e.g. \"fable\", \"gemma\").",
+                        "description": "Model name exactly as list_models reports it (e.g. \"fable\"), or its unit (e.g. \"strata-qwen4\") when the name is shared.",
                     },
                 },
                 "required": ["name"],

@@ -4,15 +4,16 @@ Eight tools behind the ``proxmox`` service binding:
 
 - ``pve_status``      (read):  node uptime + `pct list` + `qm list`, both raw and
   parsed into a structured guest inventory (DP-327).
-- ``list_models``     (read):  koboldcpp and Radiance units discovered on every
-  running model CT + which one is active (DP-332, DP-534).
+- ``list_models``     (read):  every model unit of every engine on every model CT,
+  running or stopped, + which one is active (DP-332, DP-538).
 - ``gpu_status``      (read):  live VRAM total/used/free per card, straight from
   the GPU CT's sysfs (DP-332).
 - ``reboot_node``     (WRITE, irreversible → parked): reboot the metal.
 - ``reboot_guest``    (WRITE → parked): reboot one VM/CT.
 - ``start_guest``     (WRITE → parked): start one VM/CT.
 - ``stop_guest``      (WRITE → parked): stop one VM/CT.
-- ``set_active_model``(WRITE → parked): swap the enabled koboldcpp unit on :5001.
+- ``set_active_model``(WRITE → parked): move :5001 to one of those units, on
+  whichever CT it lives, as a node job (DP-538).
 
 Every handler returns a JSON-able dict. Transport failures and disabled state are
 returned as ``{"status": "error", ...}`` rather than raised, so the model gets a
@@ -23,23 +24,16 @@ deliberately **local**: the inventory comes from parsing `pct list` / `qm list`
 output, the name is matched here, and only the resolved digits are ever handed to
 ``SSHRunner``. A model-supplied hostname therefore never crosses the SSH boundary,
 which keeps ``ssh.py``'s metacharacter guard seeing nothing but integers and
-unit names matching ``_UNIT_RE`` — the property the whole transport's safety
+unit names the node itself listed — the property the whole transport's safety
 argument rests on.
 
-DP-332 — the koboldcpp units are **discovered**, not configured. The box is the
-authority on what it contains; the old ``PVE_MODEL_UNITS`` map asserted it and
-drifted silently in both directions (DP-329: the unit actually holding :5001 was
-unmapped, so ``list_models`` reported every model inactive and no swap could
-succeed). Discovery costs two properties the map gave for free:
-
-1. The unit names are now *remote* values that get sent back over SSH, which is
-   why every discovered name must match ``_UNIT_RE`` before it is used as an
-   argv element. (A discovered ``--model`` path is a remote value too, and is
-   not pattern-checked — ``ssh.py``'s metacharacter guard is what stands behind
-   that one.)
-2. The set is no longer curated, so "every koboldcpp unit on the box" is not the
-   same set as "every unit competing for :5001". ``set_active_model`` disables
-   by parsed ``--port``, not by name — see ``_port_contenders``.
+DP-332 — model units are **discovered**, not configured: the box is the authority
+on what it contains. DP-538 moved the discovery, and the swap itself, into one
+node-side verb (``services/pve/derpr_models.py``, driven by ``engines.json``):
+it can see a stopped CT's units, and a swap that stops one CT and starts another
+outlives both an SSH call and this process. What stays here is the part that is
+derpr's: matching the caller's name against the listing, the cold tier, and the
+deferral that brings the outcome back to the conversation that asked.
 """
 
 from __future__ import annotations
@@ -47,7 +41,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import posixpath
 import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
@@ -64,29 +57,6 @@ logger = logging.getLogger(__name__)
 #: Accepted guest kinds → the Proxmox CLI that manages them.
 _GUEST_CLI = {"ct": "pct", "vm": "qm"}
 
-#: A koboldcpp model unit on the GPU CT, and the friendly name inside it
-#: (``koboldcpp-<name>.service`` → ``<name>``). Two jobs, both load-bearing:
-#:
-#: 1. It is the outer bound on ``set_active_model``'s "disable every *other*
-#:    unit". That set used to be a config map and is now whatever the box
-#:    reports, so a loose match here would disable something unrelated on the
-#:    CT. It is only the outer bound, though: a genuine ``koboldcpp-<name>``
-#:    unit serving some other port matches this perfectly and still must not be
-#:    touched, which is ``_port_contenders``' job.
-#: 2. Its character class is deliberately narrower than ``ssh._FORBIDDEN``
-#:    permits, because a discovered unit name is a remote value that we then send
-#:    back over SSH as an argv element.
-#:
-#: DP-534: Radiance units (``radiance-<name>.service`` on CT103, from
-#: ``services/radiance/radiance-model.service.in``) match too. Group 1 is the
-#: engine, group 2 the name.
-_UNIT_RE = re.compile(r"(koboldcpp|radiance)-([A-Za-z0-9._-]+)\.service")
-
-#: koboldcpp's own default listen port. A unit whose ExecStart names no
-#: ``--port`` binds this one, so the default carries as much weight as a parsed
-#: value: "no --port" means "contends for :5001", not "harmless".
-_KCPP_PORT = "5001"
-
 #: A DRM card directory under /sys/class/drm — ``card1``, not the connector
 #: nodes (``card1-DP-1``) or ``renderD128`` that sit beside it.
 _CARD_RE = re.compile(r"card\d+")
@@ -98,22 +68,15 @@ _MIB = 1024 * 1024
 #: thing that knows which is which.
 _TIER_SCRIPT = "/usr/local/sbin/derpr-model-tier"
 
+#: The node-side model list and activate verb, for every engine (DP-538).
+_MODELS_SCRIPT = "/usr/local/sbin/derpr-models"
+
+#: The engine whose weights ``derpr-model-tier`` manages.
+_TIERED_ENGINE = "koboldcpp"
+
 
 def _err(message: str) -> Dict[str, Any]:
     return {"status": "error", "message": message}
-
-
-def _gb(size_bytes: Optional[int]) -> str:
-    """``"21.9 GB "`` for a known size, ``""`` for an unknown one.
-
-    Trailing space and empty-on-None so the caller can interpolate it straight
-    into a sentence that has to read correctly either way — the tier script is
-    the only source of the size and it is allowed to be absent (a pre-DP-340
-    node has no tier inventory at all).
-    """
-    if not isinstance(size_bytes, int) or size_bytes <= 0:
-        return ""
-    return f"{size_bytes / 1_000_000_000:.1f} GB "
 
 
 def _detail(res: Dict[str, Any]) -> str:
@@ -123,65 +86,16 @@ def _detail(res: Dict[str, Any]) -> str:
     ) or "unknown error"
 
 
-def _flag_value(tokens: List[str], flag: str) -> Optional[str]:
-    """``--flag value`` or ``--flag=value`` from an argv token list, else None.
-
-    systemd hands ExecStart back verbatim, so both spellings turn up on a box
-    where anyone has hand-written a unit — and a unit file is exactly what
-    DP-332 invites people to hand-write.
-    """
-    prefix = f"{flag}="
-    for i, token in enumerate(tokens):
-        if token == flag and i + 1 < len(tokens):
-            return tokens[i + 1]
-        if token.startswith(prefix):
-            return token[len(prefix):]
-    return None
-
-
-def _flag_int(tokens: List[str], flag: str) -> Optional[int]:
-    """``_flag_value`` coerced to int, or None when absent or not a number.
-
-    A non-numeric value is dropped rather than passed through: these fields are
-    read as evidence about what fits the card, and a string where a number is
-    expected is worse than nothing.
-    """
-    raw = _flag_value(tokens, flag)
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        return None
-
-
-def _mount_source(tokens: List[str]) -> Optional[str]:
-    """The ``src=`` of a ``--mount type=bind,src=<file>.rad,...`` in a docker argv, else None.
-
-    A Radiance unit (DP-534) names its model this way, not with ``--model``:
-    Radiance 2.x takes only ``--config``, and a ``--mount`` bind of a missing
-    file makes docker refuse to start rather than create an empty directory.
-    """
-    for i, token in enumerate(tokens):
-        value = tokens[i + 1] if token == "--mount" and i + 1 < len(tokens) else (
-            token[len("--mount="):] if token.startswith("--mount=") else None)
-        if not value:
-            continue
-        fields = dict(part.split("=", 1) for part in value.split(",") if "=" in part)
-        src = fields.get("src") or fields.get("source")
-        if src and src.endswith(".rad"):
-            return src
-    return None
-
-
 def _model_hosts() -> List[str]:
     """The model CTs, from ``PVE_MODEL_HOST_VMID`` (comma-separated since DP-534)."""
     return [_validate_vmid(v) for v in str(global_config.PVE_MODEL_HOST_VMID).split(",") if v.strip()]
 
 
-def _engine_of(unit: str) -> str:
-    match = _UNIT_RE.fullmatch(unit)
-    return match.group(1) if match else "unknown"
+def _job_id(name: str) -> str:
+    """A fresh node job id. The node accepts lowercase, digits and dashes only,
+    while a discovered unit name may hold dots and capitals."""
+    stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "model"
+    return f"{stem}-{uuid.uuid4().hex[:12]}"
 
 
 def _validate_vmid(vmid: str) -> str:
@@ -236,6 +150,24 @@ def _parse_table(text: str) -> List[Dict[str, str]]:
     return rows
 
 
+def describe_swap(row: Dict[str, Any], inventory: Dict[str, Any]) -> str:
+    """One line: what moving :5001 to ``row`` stops and starts."""
+    running = [h["vmid"] for h in inventory["hosts"] if h["running"]]
+    parts = [f"{row['unit']} ({row['engine']}) on CT {row['host_vmid']}"]
+    live = [m["unit"] for m in inventory["models"]
+            if m["state"] == "active" and m["unit"] != row["unit"]]
+    if live:
+        parts.append(f"stops {', '.join(live)}")
+    others = [v for v in running if v != row["host_vmid"]]
+    if others:
+        parts.append(f"shuts down CT {', '.join(others)}")
+    if row["host_vmid"] not in running:
+        parts.append(f"starts CT {row['host_vmid']}")
+    if row.get("tier") == "cold":
+        parts.append("cold tier: this call only copies it to the SSD")
+    return " · ".join(parts)
+
+
 class ProxmoxToolHandler:
     def __init__(self, runner: SSHRunner | None = None) -> None:
         self._ssh = runner or SSHRunner()
@@ -248,7 +180,9 @@ class ProxmoxToolHandler:
         manager.register("reboot_guest", self._reboot_guest)
         manager.register("start_guest", self._start_guest)
         manager.register("stop_guest", self._stop_guest)
-        manager.register("set_active_model", self._set_active_model)
+        manager.register(
+            "set_active_model", self._set_active_model,
+            enricher=self._enrich_set_active_model)
 
     # -- guards --------------------------------------------------------------
 
@@ -408,133 +342,80 @@ class ProxmoxToolHandler:
         msg += f"; known guests: {known}" if known else "; the node reported no guests"
         return _err(msg)
 
-    # -- model discovery (DP-332) --------------------------------------------
+    # -- model inventory (DP-332, DP-538) -------------------------------------
 
-    async def _discover_units(self, vmid: str) -> Dict[str, Any]:
-        """Every ``koboldcpp-<name>.service`` that exists on the GPU CT *now*.
+    async def _model_inventory(self) -> Dict[str, Any]:
+        """``derpr-models list``, with each row's storage tier filled in.
 
-        Returns ``{"status": "ok", "units": {name: unit}}`` or an error dict.
-
-        The listing is deliberately **unfiltered**, with the ``koboldcpp-``
-        anchoring done here in Python rather than as a ``'koboldcpp-*.service'``
-        argument: ``ssh._reject_bad_args`` forbids ``*`` outright, and pushing
-        the glob to the far side would mean trusting a remote shell to expand it
-        the way we meant. A literal prefix/suffix match (``_UNIT_RE``) has no
-        such ambiguity — which matters, because this set is exactly what
-        ``set_active_model`` disables.
-
-        A bare ``koboldcpp.service`` with no ``-<name>`` does not match, so it is
-        never listed *and never disabled*. That is the safe direction: it cannot
-        be selected, so it is never the thing we take ``:5001`` down for.
+        ``{"status": "ok", "hosts", "models", "skipped"}`` or an error dict.
+        ``models`` is exactly what ``set_active_model`` can switch to; a unit it
+        could not start is in ``skipped`` with the reason in ``problem``.
         """
-        res = await self._run([
-            "pct", "exec", vmid, "--",
-            "systemctl", "list-unit-files", "--type=service",
-            "--no-legend", "--no-pager",
-        ])
+        res, tiers = await asyncio.gather(
+            self._run([_MODELS_SCRIPT, "list"]), self._tier_inventory())
         if res.get("status") != "ok":
             return _err(
-                f"could not list koboldcpp units on CT {vmid}: {_detail(res)}"
-            )
-        units: Dict[str, str] = {}
-        for line in (res.get("stdout") or "").splitlines():
-            tokens = line.split()
-            if not tokens:
-                continue
-            match = _UNIT_RE.fullmatch(tokens[0])
-            if match:
-                units[match.group(2)] = tokens[0]
-        return {"status": "ok", "units": units}
-
-    async def _discover_hosts(
-        self,
-    ) -> Tuple[Dict[str, Dict[str, str]], Dict[str, str]]:
-        """``_discover_units`` on every model CT (DP-534).
-
-        Returns ``(units by vmid, why-not by vmid)``. A stopped CT is the normal
-        case here, not a failure: one R9700 means at most one of them runs.
-        """
-        hosts = _model_hosts()
-        found = await asyncio.gather(*(self._discover_units(v) for v in hosts))
-        by_host: Dict[str, Dict[str, str]] = {}
-        unavailable: Dict[str, str] = {}
-        for vmid, res in zip(hosts, found):
-            if res.get("status") == "ok":
-                by_host[vmid] = res["units"]
+                f"could not read the node's model list: {_detail(res)}. If it was "
+                "refused or not found, the node's copy of services/pve/ is older "
+                "than this derpr.")
+        try:
+            payload = json.loads(res.get("stdout") or "")
+            hosts, rows = payload["hosts"], payload["models"]
+            refused = payload["skipped"]
+        except (ValueError, TypeError, KeyError):
+            return _err("the node's model list could not be parsed")
+        models = [self._tiered(row, tiers) for row in rows]
+        skipped: List[Dict[str, Any]] = []
+        for row in refused:
+            # A cold gguf is not on the hot path, which the node reports as a
+            # missing file. It is a legitimate target that costs a promotion
+            # first, and hiding it would make an installed model look lost.
+            tiered = self._tiered(row, tiers)
+            if tiered["tier"] == "cold":
+                tiered.pop("problem", None)
+                models.append(tiered)
             else:
-                unavailable[vmid] = str(res.get("message") or _detail(res))
-        return by_host, unavailable
+                skipped.append(row)
+        return {"status": "ok", "hosts": hosts, "models": models, "skipped": skipped}
 
-    # -- unit inspection helpers ---------------------------------------------
+    @staticmethod
+    def _tiered(row: Dict[str, Any], tiers: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        """``row`` with ``tier`` (and ``pinned``). Only koboldcpp's ggufs are
+        tiered; another engine's file is wherever its unit says, so hot."""
+        entry = tiers.get(str(row.get("file"))) if row.get("engine") == _TIERED_ENGINE else None
+        out = {**row, "tier": (entry or {}).get("tier") or "hot"}
+        if entry and entry.get("pinned"):
+            out["pinned"] = True
+        if entry and not out.get("size_bytes"):
+            out["size_bytes"] = entry.get("size_bytes")
+        return out
 
-    async def _unit_spec(self, vmid: str, unit: str) -> Dict[str, Any]:
-        """One unit's ExecStart, parsed into what the tools act on.
+    @staticmethod
+    def _find_model(inventory: Dict[str, Any], name: str) -> Dict[str, Any]:
+        """The one row ``name`` means, or an error dict.
 
-        - ``model``: the ``--model`` gguf path, or None when it names none.
-        - ``port``: the ``--port`` it binds, defaulting to ``_KCPP_PORT``.
-        - ``contextsize`` / ``quantkv``: the values written into this unit's
-          ExecStart (DP-344), or None when the flag is absent.
-        - ``readable``: False when the ExecStart could not be read at all.
-
-        ``readable`` exists because "this unit binds 5002" and "we do not know
-        what this unit binds" are opposite answers for ``set_active_model`` and
-        must not collapse into one another.
-
-        Both are already in the tokens this call parses, so surfacing them
-        costs no extra round trip. ``contextsize`` is empirical: a unit that
-        has been serving :5001 for weeks at a given context has demonstrated
-        that context fits, which beats any arithmetic derived from a header.
-        ``quantkv`` is what makes two such anchors comparable. DP-360 published
-        it as ``quantkv_requested``, because CT101's ``model-policy.conf``
-        wrapper rewrote it at exec; DP-364 removed the wrapper and writes the
-        approved KV precision into the unit, so the unit file is what runs again.
+        A friendly name or a unit name: two engines may each hold a ``qwen4``,
+        and only the unit tells them apart. ``name`` is a lookup key and nothing
+        else. What reaches SSH is the row's own unit, which is what keeps
+        ``set_active_model``'s ``exfil_capable: False`` claim true.
         """
-        res = await self._run([
-            "pct", "exec", vmid, "--",
-            "systemctl", "show", unit, "--property=ExecStart", "--value",
-        ])
-        if res.get("status") != "ok":
-            return {
-                "model": None, "port": None, "contextsize": None,
-                "quantkv": None, "readable": False,
-            }
-        toks = (res.get("stdout") or "").split()
-        return {
-            "model": _flag_value(toks, "--model") or _mount_source(toks),
-            "port": _flag_value(toks, "--port") or _KCPP_PORT,
-            "contextsize": _flag_int(toks, "--contextsize"),
-            "quantkv": _flag_int(toks, "--quantkv"),
-            "readable": True,
-        }
-
-    async def _unit_specs(
-        self, vmid: str, units: Dict[str, str]
-    ) -> Dict[str, Dict[str, Any]]:
-        """``_unit_spec`` for every discovered unit, keyed by model name.
-
-        The reads are independent round trips, so they go out concurrently:
-        serialising them makes a call's latency scale with however many units
-        the box happens to hold, and DP-332 removed the config map that used to
-        bound that number. ``_run``'s semaphore keeps the fan-out inside what
-        sshd will accept at once.
-        """
-        names = sorted(units)
-        specs = await asyncio.gather(
-            *(self._unit_spec(vmid, units[name]) for name in names)
-        )
-        return dict(zip(names, specs))
-
-    async def _model_present(
-        self, vmid: str, unit: str, spec: Optional[Dict[str, Any]] = None
-    ) -> bool:
-        """True when the unit's model gguf exists on disk (immediately loadable)."""
-        if spec is None:
-            spec = await self._unit_spec(vmid, unit)
-        path = spec.get("model")
-        if not path:
-            return False
-        res = await self._run(["pct", "exec", vmid, "--", "test", "-f", path])
-        return res.get("status") == "ok"
+        wanted = str(name).strip()
+        rows = inventory["models"] + inventory["skipped"]
+        hits = [r for r in rows if wanted in (r["unit"], r["unit"].removesuffix(".service"))] \
+            or [r for r in rows if r["name"] == wanted]
+        if len(hits) > 1:
+            units = ", ".join(sorted(r["unit"] for r in hits))
+            return _err(f"{name!r} names more than one model; pass one of these units: {units}")
+        if not hits:
+            unread = [f"CT {h['vmid']} is {h['error']}" for h in inventory["hosts"] if h.get("error")]
+            return _err(
+                f"unknown model {name!r}; known: {sorted(r['name'] for r in inventory['models'])}"
+                + (f". Not read: {'; '.join(unread)}" if unread else ""))
+        if hits[0].get("problem"):
+            return _err(
+                f"{hits[0]['unit']} on CT {hits[0]['host_vmid']} cannot be activated: "
+                f"{hits[0]['problem']}. The current model was left running.")
+        return {"status": "ok", "model": hits[0]}
 
     async def _tier_inventory(self) -> Dict[str, Dict[str, Any]]:
         """What the node holds, keyed by gguf basename, or ``{}`` when unknown.
@@ -566,132 +447,6 @@ class ProxmoxToolHandler:
             if isinstance(f, str) and f:
                 out[f] = entry
         return out
-
-    @staticmethod
-    def _tiers_for(
-        spec: Dict[str, Any], tiers: Optional[Dict[str, Dict[str, Any]]]
-    ) -> Dict[str, Dict[str, Any]]:
-        """``tiers`` for a gguf unit, ``{}`` for a Radiance ``.rad`` one.
-
-        ``derpr-model-tier`` knows ggufs only (DP-340). A ``.rad`` model is not
-        in its listing, so with tiering live it would read as "in neither tier"
-        and be hidden; ``{}`` sends it down the presence-check path instead.
-        """
-        if str(spec.get("model") or "").endswith(".rad"):
-            return {}
-        return tiers or {}
-
-    @staticmethod
-    def _gguf_basename(spec: Dict[str, Any]) -> str:
-        """The bare filename from a unit's ``--model`` path, or ``""``."""
-        path = spec.get("model")
-        if not isinstance(path, str) or not path:
-            return ""
-        return posixpath.basename(path)
-
-    async def _model_row(
-        self,
-        vmid: str,
-        name: str,
-        unit: str,
-        spec: Dict[str, Any],
-        tiers: Optional[Dict[str, Dict[str, Any]]] = None,
-    ) -> Optional[Dict[str, Any]]:
-        """One ``list_models`` row, or None when the unit is not a swappable model.
-
-        Two omissions, both deliberate:
-
-        - a unit binding anything other than ``_KCPP_PORT`` is not a model this
-          tool can swap to — it is something else the box happens to call
-          ``koboldcpp-<name>`` (an embedding or draft server, say). An
-          unreadable ExecStart lands here too, with ``port`` None;
-        - a unit whose gguf is not on disk would fail to start and take :5001
-          down with it (DP-264).
-        """
-        if spec["port"] != _KCPP_PORT:
-            return None
-        is_active = ["pct", "exec", vmid, "--", "systemctl", "is-active", unit]
-        tiers = self._tiers_for(spec, tiers)
-        if tiers:
-            # Tiering is live. A gguf in neither tier does not exist at all, and
-            # a unit pointing at it would still take :5001 down (DP-264), so that
-            # stays hidden. A *cold* one is now listed rather than hidden: it is
-            # a legitimate `set_active_model` target that costs a promotion
-            # first, and hiding it would make an installed model look lost.
-            entry = tiers.get(self._gguf_basename(spec))
-            if entry is None:
-                return None
-            tier = entry.get("tier") or "cold"
-            pinned = bool(entry.get("pinned"))
-            state_res = await self._run(is_active)
-        else:
-            # Pre-DP-340 node: presence on the hot path is all there is to know.
-            present, state_res = await asyncio.gather(
-                self._model_present(vmid, unit, spec), self._run(is_active)
-            )
-            if not present:
-                return None
-            tier, pinned = "hot", False
-        state = (
-            state_res.get("stdout") or state_res.get("message") or "unknown"
-        ).strip()
-        row: Dict[str, Any] = {
-            "name": name, "unit": unit, "state": state, "tier": tier,
-            "engine": _engine_of(unit), "host_vmid": vmid,
-        }
-        if pinned:
-            row["pinned"] = True
-        # DP-344: what this unit is configured to run. Carried because it is
-        # the cheapest true answer to "what context fits this card" — a unit
-        # that has been serving :5001 is a measurement, not an estimate.
-        # Omitted rather than sent as null when the ExecStart named no such
-        # flag, so "runs 163840" and "does not say" stay distinguishable.
-        if isinstance(spec.get("contextsize"), int):
-            row["contextsize"] = spec["contextsize"]
-        # DP-364: plain `quantkv` again. DP-360 renamed it `quantkv_requested`
-        # while CT101's `model-policy.conf` wrapper rewrote it at exec; with the
-        # wrapper gone the unit file is what the process runs, and an anchor's
-        # contextsize only transfers between units at the same precision.
-        if isinstance(spec.get("quantkv"), int):
-            row["quantkv"] = spec["quantkv"]
-        return row
-
-    @staticmethod
-    def _port_contenders(
-        units: Dict[str, str],
-        specs: Dict[str, Dict[str, Any]],
-        target: str,
-    ) -> Tuple[List[str], List[str]]:
-        """The units that must stop before ``target`` can bind :5001.
-
-        Returns ``(contenders, unreadable)`` — the second list is a subset of
-        the first, carried separately so the caller can say what it guessed at.
-
-        ``_UNIT_RE`` bounds the discovered set to real koboldcpp units, but that
-        was never the dangerous half: a *different* koboldcpp unit on the same
-        box — an embedding or draft server on another port, a helper — matches
-        the pattern perfectly and has nothing to do with :5001. The config map
-        DP-332 deleted could not name one; discovery can, and ``list_models``
-        does not show it, so disabling it would be an invisible side effect of
-        every swap. The port is what separates them, not the name.
-
-        A unit whose ExecStart could not be read counts as contending. It may be
-        the unit holding :5001 right now, and skipping it is how a swap
-        "succeeds" while the old model keeps answering (DP-329); stopping a unit
-        that turns out to have been irrelevant is the recoverable direction.
-        """
-        contenders: List[str] = []
-        unreadable: List[str] = []
-        for other_name, other_unit in sorted(units.items()):
-            if other_unit == target:
-                continue
-            spec = specs[other_name]
-            if not spec["readable"]:
-                unreadable.append(other_unit)
-                contenders.append(other_unit)
-            elif spec["port"] == _KCPP_PORT:
-                contenders.append(other_unit)
-        return contenders, unreadable
 
     # -- read tools ----------------------------------------------------------
 
@@ -729,49 +484,32 @@ class ProxmoxToolHandler:
         if not self._enabled():
             return _err("Proxmox tools are disabled (set PVE_TOOLS_ENABLED=true).")
         # Discovered, not configured (DP-332): a unit installed on the box since
-        # the last deploy is listed, and a unit that has been removed simply is
-        # not. Neither direction needs anyone to remember to edit config.
-        # DP-534: on every model CT that is running; a stopped one is reported,
-        # not fatal, unless none answers at all.
-        by_host, unavailable = await self._discover_hosts()
-        if not by_host:
-            return _err("; ".join(unavailable.values()))
-        # Surface only what `set_active_model` could actually switch to: a unit
-        # that binds :5001 and whose model file is on disk. `_model_row` carries
-        # the reasoning for each omission.
-        tiers = await self._tier_inventory()
-
-        async def host_rows(vmid: str, units: Dict[str, str]) -> List[Optional[Dict[str, Any]]]:
-            specs = await self._unit_specs(vmid, units)
-            return list(await asyncio.gather(*(
-                self._model_row(vmid, name, units[name], specs[name], tiers)
-                for name in sorted(units)
-            )))
-
-        per_host = await asyncio.gather(*(host_rows(v, u) for v, u in by_host.items()))
-        models = [row for rows in per_host for row in rows if row is not None]
+        # the last deploy is listed, and one that has been removed is not.
+        inv = await self._model_inventory()
+        if inv.get("status") != "ok":
+            return inv
+        models = inv["models"]
         result: Dict[str, Any] = {
-            "status": "ok", "host_vmid": ",".join(by_host), "models": models,
+            "status": "ok",
+            "host_vmid": ",".join(h["vmid"] for h in inv["hosts"] if h["running"]),
+            "hosts": inv["hosts"],
+            "models": models,
         }
-        if unavailable:
-            result["unavailable"] = [
-                {"host_vmid": v, "reason": why} for v, why in unavailable.items()
-            ]
-        if tiers:
-            # Say it in the result, not in a persona prompt: the cost of
-            # picking a cold model is only knowable from values this call just
-            # read, and a model that does not know a swap can take minutes will
-            # read the delay as a hung tool and retry it.
-            cold = [m["name"] for m in models if m.get("tier") == "cold"]
-            if cold:
-                result["note"] = (
-                    f"{len(cold)} model(s) are on the cold archive tier "
-                    f"({', '.join(sorted(cold))}). set_active_model works on "
-                    "them, but promotes first: it returns immediately with "
-                    "state='promoting' and a job_id to poll with "
-                    "install_status, and the copy takes minutes. Models marked "
-                    "tier='hot' switch straight away."
-                )
+        if inv["skipped"]:
+            result["skipped"] = inv["skipped"]
+        # Say it in the result, not in a persona prompt: the cost of picking a
+        # cold model is only knowable from values this call just read, and a
+        # model that does not know a swap can take minutes will read the delay
+        # as a hung tool and retry it.
+        cold = sorted(m["name"] for m in models if m["tier"] == "cold")
+        if cold:
+            result["note"] = (
+                f"{len(cold)} model(s) are on the cold archive tier ({', '.join(cold)}). "
+                "set_active_model works on them, but promotes first: it returns "
+                "state='promoting' and a job_id to poll with install_status, the copy "
+                "takes minutes, and set_active_model has to be called again after it. "
+                "Models marked tier='hot' switch straight away."
+            )
         return result
 
     async def _gpu_status(self) -> Dict[str, Any]:
@@ -911,40 +649,6 @@ class ProxmoxToolHandler:
         logger.info("Tool stop_guest: kind=%s vmid=%s name=%s", kind, vmid, name)
         return await self._guest_action("stop", vmid, kind, name)
 
-    async def _preflight_target(
-        self,
-        vmid: str,
-        name: str,
-        unit: str,
-        spec: Dict[str, Any],
-        tiers: Dict[str, Dict[str, Any]],
-    ) -> Optional[Dict[str, Any]]:
-        """A result to return instead of swapping, or ``None`` to go ahead.
-
-        Never disable the running model to enable a unit that cannot start: if
-        the target's weights are not where its unit points, :5001 must be left
-        exactly as it is (DP-264). DP-340 adds a third answer between "fine" and
-        "refuse" — *cold*, meaning the weights exist but on the archive disk, so
-        the swap is possible after a promotion rather than impossible.
-        """
-        tiers = self._tiers_for(spec, tiers)
-        if tiers:
-            entry = tiers.get(self._gguf_basename(spec))
-            if entry is None:
-                return _err(
-                    f"no gguf on the node for {name!r} (unit {unit}), in "
-                    "either tier; not switching — current model left running."
-                )
-            if entry.get("tier") == "cold":
-                return await self._promote_model(name, unit, entry)
-            return None
-        if not await self._model_present(vmid, unit, spec):
-            return _err(
-                f"model file for {name!r} (unit {unit}) is not on disk; "
-                "not switching — current model left running."
-            )
-        return None
-
     async def _promote_model(
         self, name: str, unit: str, entry: Dict[str, Any]
     ) -> Dict[str, Any]:
@@ -961,7 +665,7 @@ class ProxmoxToolHandler:
         promotion finishes and a *second* `set_active_model` swaps to it, so a
         failed promotion costs time and nothing else.
         """
-        job_id = f"{name}-{uuid.uuid4().hex[:12]}"
+        job_id = _job_id(name)
         # `entry["file"]` is the node's own basename from `derpr-model-tier
         # list`, not anything the model typed — the same rule as the unit names
         # in `_set_active_model`, and what keeps this tool's
@@ -993,154 +697,56 @@ class ProxmoxToolHandler:
             ),
         }, DEFERRAL_KIND_NODE_JOB, job_id)
 
-    async def _unit_skipped_start(
-        self, vmid: str, target: str
-    ) -> Optional[Dict[str, Any]]:
-        """An error result if ``target`` was enabled but did not start, else None."""
-        # DP-421: every kcpp unit carries an ExecCondition that skips the start
-        # while another engine holds the R9700 — this CT's or the other
-        # inference CT's, since both share the card. A skipped condition is not
-        # a failure, so `enable --now` exits 0 with nothing started. `start`
-        # waits out ExecCondition, so `is-active` here is already definitive:
-        # a fresh Type=simple unit is `active` the instant koboldcpp forks.
-        state_res = await self._run([
-            "pct", "exec", vmid, "--", "systemctl", "is-active", target,
-        ])
-        if state_res.get("status") != "ok":
-            state = (state_res.get("stdout") or "").strip() or _detail(state_res)
-            return _err(
-                f"{target} is enabled but did not start (state: {state}). The "
-                "usual cause is the single-engine guard: another inference "
-                "engine already holds the R9700 — the other inference CT's, or "
-                "a non-koboldcpp engine on this one (Strata). Stop it and run "
-                "set_active_model again; :5001 is still served by whatever "
-                "holds the GPU now."
-            )
-        return None
+    async def _enrich_set_active_model(self, **kwargs: Any) -> Optional[str]:
+        """What approving this swap does to the node, for the approval card.
 
-    async def _locate_model(self, name: str) -> Dict[str, Any]:
-        """``{"vmid", "units"}`` for the CT whose unit ``name`` is, or an error (DP-534)."""
-        by_host, unavailable = await self._discover_hosts()
-        if not by_host:
-            return _err("; ".join(unavailable.values()))
-        owners = [v for v, host_units in by_host.items() if name in host_units]
-        if not owners:
-            known = "; ".join(f"CT {v} has: {sorted(u)}" for v, u in by_host.items())
-            stopped = (
-                f". Models in a stopped CT are not listed ({'; '.join(unavailable.values())})"
-                if unavailable else ""
-            )
-            return _err(f"unknown model {name!r}; {known}{stopped}")
-        if len(owners) > 1:
-            return _err(
-                f"{name!r} names a unit on CT {' and CT '.join(owners)}; not switching."
-            )
-        vmid = owners[0]
-        # DP-534: a swap stays inside one CT. Moving the R9700 to another CT is
-        # stop_guest + start_guest, each parked on its own -- never a side
-        # effect of this call, which is approved as "swap a model".
-        others = [v for v in by_host if v != vmid]
-        if others:
-            return _err(
-                f"{name!r} is on CT {vmid}, but CT {', '.join(others)} is also "
-                "running, and the R9700 serves one engine at a time. Not "
-                f"switching. Move the GPU first: stop_guest CT {', '.join(others)}, "
-                f"then set_active_model again (CT {vmid} is already running)."
-            )
-        return {"vmid": vmid, "units": by_host[vmid]}
+        Failures are returned as text: an enricher that raises renders a card
+        that looks ordinary while having checked nothing.
+        """
+        inv = await self._model_inventory()
+        found = inv if inv.get("status") != "ok" else self._find_model(inv, str(kwargs.get("name")))
+        if found.get("status") != "ok":
+            return f"⚠️ {found.get('message')}"
+        return describe_swap(found["model"], inv)
 
     async def _set_active_model(self, name: str) -> Dict[str, Any]:
         logger.info("Tool set_active_model: %s", name)
         if not self._enabled():
             return _err("Proxmox tools are disabled (set PVE_TOOLS_ENABLED=true).")
-        located = await self._locate_model(name)
-        if "status" in located:
-            return located
-        vmid, units = located["vmid"], located["units"]
-        # `name` is a lookup key and nothing else — what reaches SSH is the
-        # discovered unit, which matched `_UNIT_RE`. Nothing the model typed ever
-        # becomes an argv element, which is what keeps this tool's
-        # `exfil_capable: False` claim true now that the units are discovered
-        # rather than pinned in config.
-        target = units[name]
-        specs, tiers = await asyncio.gather(
-            self._unit_specs(vmid, units), self._tier_inventory()
-        )
-        short_circuit = await self._preflight_target(
-            vmid, name, target, specs[name], tiers
-        )
-        if short_circuit is not None:
-            return short_circuit
-        # Stop whatever else is competing for :5001, then enable+start the
-        # target. Idempotent: re-selecting the active model just re-enables it.
-        contenders, unreadable = self._port_contenders(units, specs, target)
-        # Every disable is checked. `systemctl disable --now` over `pct exec` can
-        # sit on a D-Bus job for minutes and get SIGTERM'd by PVE_SSH_TIMEOUT
-        # first; the unit then keeps :5001, and the follow-up
-        # `systemctl enable --now` on the target *still* exits 0, because a
-        # Type=simple unit counts as started even though koboldcpp never managed
-        # to bind. Returning ok there is exactly the DP-329 silent failure this
-        # ticket exists to remove, so a failed disable aborts before the enable.
-        failures: List[str] = []
-        for other_unit in contenders:
-            res = await self._run([
-                "pct", "exec", vmid, "--",
-                "systemctl", "disable", "--now", other_unit,
-            ])
-            if res.get("status") != "ok":
-                failures.append(f"{other_unit}: {_detail(res)}")
-        if failures:
-            return _err(
-                f"could not stop {len(failures)} unit(s) competing for :5001; not "
-                f"switching to {name!r}. Units stopped before the failure stay "
-                f"stopped, so :5001 may be serving nothing until a swap "
-                f"succeeds. Failures: {'; '.join(failures)}"
-            )
-        res = await self._run([
-            "pct", "exec", vmid, "--",
-            "systemctl", "enable", "--now", target,
-        ])
+        inv = await self._model_inventory()
+        if inv.get("status") != "ok":
+            return inv
+        found = self._find_model(inv, name)
+        if found.get("status") != "ok":
+            return found
+        row = found["model"]
+        if row["tier"] == "cold":
+            return await self._promote_model(row["name"], row["unit"], row)
+        job_id = _job_id(row["name"])
+        res = await self._run([_MODELS_SCRIPT, "activate", row["host_vmid"], row["unit"], job_id])
         if res.get("status") != "ok":
             return res
-        skipped = await self._unit_skipped_start(vmid, target)
-        if skipped is not None:
-            return skipped
-        # What just happened is "the unit was started", NOT "the model is
-        # serving", and the difference is minutes (DP-353). `systemctl enable
-        # --now` on a Type=simple unit returns the instant koboldcpp is forked
-        # — the node reports ActiveEnterTimestamp == ExecMainStartTimestamp —
-        # while koboldcpp then reads the whole gguf and uploads it to VRAM, and
-        # binds :5001 only after that. A bare `status: ok` here is what let a
-        # persona announce a 22 GB model as live while the port was still
-        # closed. Same reasoning as `_promote_model`: say it in the result,
-        # where the numbers are, not in a persona prompt.
-        entry = tiers.get(self._gguf_basename(specs[name])) if tiers else None
-        result: Dict[str, Any] = {
+        # DP-345, as for an install: the node owns the swap from here and pings
+        # when it ends. It matters more here than for a download, because the
+        # model being replaced may be the one running this very conversation.
+        return declare_deferral({
             "status": "ok",
-            "state": "loading",
-            "active_model": name,
-            "unit": target,
-            "host_vmid": vmid,
-        }
-        size = entry.get("size_bytes") if entry else None
-        if size:
-            result["size_bytes"] = size
-        result["note"] = (
-            f"The swap has STARTED, not finished: the {target} unit is up and "
-            f"koboldcpp is now loading {_gb(size)}into VRAM. :5001 answers "
-            "nothing until that completes — expect a minute or more, and "
-            "longer for a large gguf or one just promoted off the archive "
-            "HDD. This call cannot tell you when it is ready and neither can "
-            "list_models: its `state` is `systemctl is-active`, which already "
-            "says active. Do NOT re-run set_active_model and do not tell the "
-            "user the model is live yet — poll gpu_status and wait for VRAM "
-            "used to stop climbing near the size above, which is the only "
-            "readiness signal these tools have."
-        )
-        if unreadable:
-            result["warnings"] = [
-                f"could not read ExecStart for {unit}; stopped it anyway in case "
-                "it was holding :5001"
-                for unit in unreadable
-            ]
-        return result
+            "state": "activating",
+            "job_id": job_id,
+            "active_model": row["name"],
+            "unit": row["unit"],
+            "engine": row["engine"],
+            "host_vmid": row["host_vmid"],
+            "size_bytes": row.get("size_bytes"),
+            "plan": describe_swap(row, inv),
+            "note": (
+                "The swap has STARTED, not finished. The node stops the current "
+                "model, switches containers if the target lives in another one, and "
+                "loads the weights; :5001 answers nothing meanwhile, usually for one "
+                f"to five minutes. Poll install_status(job_id='{job_id}'): state='done' "
+                "means :5001 answered with the model loaded, so do not say it is live "
+                "before that. If it fails, the node puts the previous model back, and "
+                "the job's `previous` field says whether that worked. Do NOT re-run "
+                "set_active_model while the job is running."
+            ),
+        }, DEFERRAL_KIND_NODE_JOB, job_id)

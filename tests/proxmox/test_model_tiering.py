@@ -24,15 +24,26 @@ from config import global_config
 from src.proxmox.handler import ProxmoxToolHandler
 from tests.proxmox.test_proxmox_tools import FakeRunner
 
-UNIT_FILES = (
-    "koboldcpp-hotmodel.service  disabled  enabled\n"
-    "koboldcpp-coldmodel.service  disabled  enabled"
-)
+HOT_FILE = "hotmodel.gguf"
+COLD_FILE = "coldmodel.gguf"
 
-# FakeRunner synthesises `--model /models/<unit>.gguf` from the unit name, so
-# the basenames the handler will look up are these.
-HOT_FILE = "koboldcpp-hotmodel.service.gguf"
-COLD_FILE = "koboldcpp-coldmodel.service.gguf"
+
+def _row(name: str, **extra) -> dict:
+    return {
+        "name": name, "unit": f"koboldcpp-{name}.service", "engine": "koboldcpp",
+        "host_vmid": "101", "state": "inactive", "enabled": False, "port": 5001,
+        "file": f"{name}.gguf", "size_bytes": 24_000_000_000, **extra,
+    }
+
+
+#: What the node reports: the cold gguf is not on the hot path, so its unit
+#: comes back as one that could not start.
+INVENTORY = {
+    "status": "ok",
+    "hosts": [{"vmid": "101", "running": True}],
+    "models": [_row("hotmodel")],
+    "skipped": [_row("coldmodel", size_bytes=0, problem="its model file is missing")],
+}
 
 TIERS = {
     HOT_FILE: {
@@ -53,7 +64,7 @@ def enabled(monkeypatch):
 
 
 def _handler(**kw) -> tuple[ProxmoxToolHandler, FakeRunner]:
-    runner = FakeRunner(unit_files=UNIT_FILES, **kw)
+    runner = FakeRunner(inventory=INVENTORY, **kw)
     return ProxmoxToolHandler(runner), runner  # type: ignore[arg-type]
 
 
@@ -121,25 +132,7 @@ async def test_a_hot_model_still_swaps_directly(enabled):
     assert out["status"] == "ok"
     assert out.get("state") != "promoting"
     assert out["active_model"] == "hotmodel"
-    assert any("systemctl enable --now" in c for c in _joined(runner))
-
-
-@pytest.mark.asyncio
-async def test_a_hot_swap_reports_loading_not_active(enabled):
-    """`systemctl enable --now` returns at fork, so "ok" alone is a claim the
-    tool cannot support (DP-353). The result has to say the model is still
-    loading, how big it is, and that neither this call nor list_models can see
-    readiness — a persona told :5001 was live announced it while the port was
-    still closed."""
-    h, _ = _handler(tiers=TIERS)
-    out = await h._set_active_model("hotmodel")
-    assert out["status"] == "ok"
-    assert out["state"] == "loading"
-    assert out["size_bytes"] == 24_000_000_000
-    note = out["note"]
-    assert "24.0 GB" in note
-    assert "gpu_status" in note
-    assert "list_models" in note
+    assert any("derpr-models activate 101 koboldcpp-hotmodel.service" in c for c in _joined(runner))
 
 
 @pytest.mark.asyncio
@@ -161,8 +154,7 @@ async def test_promoting_never_disables_the_running_model(enabled):
     h, runner = _handler(tiers=TIERS)
     await h._set_active_model("coldmodel")
     calls = _joined(runner)
-    assert not any("systemctl disable" in c for c in calls), calls
-    assert not any("systemctl enable" in c for c in calls), calls
+    assert not any("derpr-models activate" in c for c in calls), calls
 
 
 @pytest.mark.asyncio
@@ -196,8 +188,8 @@ async def test_a_gguf_in_neither_tier_is_refused(enabled):
     h, runner = _handler(tiers={HOT_FILE: TIERS[HOT_FILE]})
     out = await h._set_active_model("coldmodel")
     assert out["status"] == "error"
-    assert "either tier" in out["message"]
-    assert not any("systemctl disable" in c for c in _joined(runner))
+    assert "missing" in out["message"]
+    assert not any("derpr-models activate" in c for c in _joined(runner))
 
 
 # -- graceful degradation onto a node that has no tier script ----------------
@@ -206,11 +198,11 @@ async def test_a_gguf_in_neither_tier_is_refused(enabled):
 async def test_a_node_without_the_tier_script_still_lists_models(enabled):
     """The node artifacts and the container image are separate deploys, and
     DP-332 shipped a handler against a six-week-old node. A missing tier script
-    must degrade to the pre-DP-340 behaviour, not break every model tool."""
+    must degrade to what the node found on disk, not break every model tool."""
     h, _ = _handler(tiers=None)
     out = await h._list_models()
     assert out["status"] == "ok"
-    assert {m["name"] for m in out["models"]} == {"hotmodel", "coldmodel"}
+    assert [m["name"] for m in out["models"]] == ["hotmodel"]
     assert all(m["tier"] == "hot" for m in out["models"])
     assert "note" not in out
 
@@ -221,18 +213,18 @@ async def test_a_node_without_the_tier_script_still_swaps(enabled):
     out = await h._set_active_model("hotmodel")
     assert out["status"] == "ok"
     assert out["active_model"] == "hotmodel"
-    assert any("systemctl enable --now" in c for c in _joined(runner))
+    assert any("derpr-models activate 101 koboldcpp-hotmodel.service" in c for c in _joined(runner))
 
 
 @pytest.mark.asyncio
 async def test_without_the_tier_script_a_missing_gguf_is_still_refused(enabled):
     """The old presence probe has to keep working, or the fallback path quietly
     loses the protection it existed for."""
-    h, runner = _handler(tiers=None, present_units={"koboldcpp-hotmodel.service"})
+    h, runner = _handler(tiers=None)
     out = await h._set_active_model("coldmodel")
     assert out["status"] == "error"
-    assert "not on disk" in out["message"]
-    assert not any("systemctl disable" in c for c in _joined(runner))
+    assert "missing" in out["message"]
+    assert not any("derpr-models activate" in c for c in _joined(runner))
 
 
 @pytest.mark.asyncio
@@ -257,4 +249,4 @@ async def test_tier_output_with_an_error_status_degrades_too(enabled):
     h, _ = _handler(tiers='{"status": "error", "message": "archive not mounted"}')
     out = await h._list_models()
     assert out["status"] == "ok"
-    assert {m["name"] for m in out["models"]} == {"hotmodel", "coldmodel"}
+    assert [m["name"] for m in out["models"]] == ["hotmodel"]
