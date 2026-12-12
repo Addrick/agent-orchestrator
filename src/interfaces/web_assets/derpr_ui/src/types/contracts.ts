@@ -211,6 +211,7 @@ export type ResponseType =
   | 'ABORTED'
   | 'ERROR'
   | 'SECURITY_BLOCKED'
+  | 'REACTION' // delivered into a turn already running; no reply row (DP-449)
 
 // ---- SSE id-frame (DoneEvent) ----
 // DP-487: a turn running on the server, independent of any connection. Sent
