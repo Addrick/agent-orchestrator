@@ -13,7 +13,7 @@
       "id": "strata-q4lite",
       "vmid": "102",
       "unit_prefix": "strata",
-      "exe_roots": ["/opt/strata/q4/"],
+      "exe_roots": ["/opt/strata/q4/", "/opt/strata/up/engine-q4_lite/"],
       "model_source": "strata-preset",
       "default_port": null,
       "ready": {"path": "/health", "json_true": "loaded"},
