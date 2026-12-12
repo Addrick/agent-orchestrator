@@ -244,7 +244,9 @@ def test_workspace_files_carry_the_shipped_agents_md():
     """DP-488: codr's rules ship with DERPR and sync like `.opencode/`."""
     files = workspace_files({**codr_agent.DEFAULTS})
     assert files["AGENTS.md"] == codr_agent.AGENTS_MD.read_text(encoding="utf-8")
-    for rule in ("worktrees/<ticket>/", "notify_adam", "memory/MEMORY.md", "staging files by path"):
+    for rule in ("worktrees/<ticket>/", "notify_adam", "memory/MEMORY.md", "staging files by path",
+                 # DP-541: a `pgrep -f` wait matched its own shell and hung a ticket.
+                 "setsid nohup", "tail --pid=", "Never wait with `pgrep -f`"):
         assert rule in files["AGENTS.md"]
 
 

@@ -22,11 +22,13 @@ export function Conversation({ store }: { store: PortalStore }) {
     previewLtm,
     stream,
     devRow,
+    queuedNotice,
     loading,
     sendTurn,
     abortTurn,
     dismissStream,
     dismissDevRow,
+    dismissQueuedNotice,
     regen,
     continueTurn,
     restoredDraft,
@@ -76,7 +78,7 @@ export function Conversation({ store }: { store: PortalStore }) {
       el.scrollTop = el.scrollHeight
       lastTopRef.current = el.scrollTop
     }
-  }, [chunks, stream, devRow, loading, viewMode, alarms])
+  }, [chunks, stream, devRow, queuedNotice, loading, viewMode, alarms])
   // The scroller shrinks when the LTM dock opens or is dragged taller (and when
   // the draft textarea grows); keep a pinned view on the bottom through it.
   useEffect(() => {
@@ -273,6 +275,26 @@ export function Conversation({ store }: { store: PortalStore }) {
                 onDismiss={dismissStream}
                 onRegen={stream.continuingId != null ? onContinue : regen}
               />
+
+              {queuedNotice && !stream.active && (
+                <div className="devrow">
+                  <div className="lh">
+                    <span className="lbl">✅ queued into the running task</span>
+                    <button
+                      className="mini"
+                      style={{ marginLeft: 'auto' }}
+                      onClick={dismissQueuedNotice}
+                    >
+                      dismiss
+                    </button>
+                  </div>
+                  <div className="text">
+                    {queuedNotice.persona} is in the middle of a task and reads this at its next
+                    step, after any command it is running now. No reply comes here. Regenerating
+                    queues another copy.
+                  </div>
+                </div>
+              )}
 
               {devRow && (
                 <div className="devrow">

@@ -172,6 +172,14 @@ function retryTargetId(chunks: Chunk[]): number | null {
 const REPLAY_GONE = 'This reply is too long to pick up mid-way — it will appear when it finishes.'
 const STALE_BANNER = 'The conversation changed on another device — reloaded it. Nothing was sent.'
 
+// DP-541: the last message went into a turn already running on the server
+// (response_type REACTION, codr's tasks). It gets no reply row, so without
+// this the page just went idle. Shown only in the view it was sent from.
+export interface QueuedNotice {
+  persona: string
+  channel: string
+}
+
 export interface DevRow {
   command: string
   response: string
@@ -241,6 +249,7 @@ export function usePortalStore() {
   const [loading, setLoading] = useState<boolean>(true)
   const [stream, setStream] = useState<StreamState>(EMPTY_STREAM)
   const [devRow, setDevRow] = useState<DevRow | null>(null)
+  const [queuedNotice, setQueuedNotice] = useState<QueuedNotice | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   // A send the engine refused as stale (DP-447) hands its text back to the
   // composer. `seq` makes a repeat of the same text still register.
@@ -1027,6 +1036,8 @@ export function usePortalStore() {
           if (s.aborted) return { ...s, active: false, userText: null }
           return { ...EMPTY_STREAM }
         })
+        if (!stale && idFrameRef.current?.response_type === 'REACTION')
+          setQueuedNotice({ persona: personaName, channel })
         setConfirmQueue(dropResolving)
         abortRef.current = null
         // DP-523: a memory-mode change made while this turn streamed.
@@ -1171,6 +1182,7 @@ export function usePortalStore() {
       }
 
       setBanner(null)
+      setQueuedNotice(null)
       idFrameRef.current = null
       streamingRef.current = true
       resetTokenBuf()
@@ -1419,6 +1431,7 @@ export function usePortalStore() {
     if (persona) void refreshTranscript(persona.name, activeChannelRef.current)
   }, [persona, refreshTranscript, resetTokenBuf])
   const dismissDevRow = useCallback(() => setDevRow(null), [])
+  const dismissQueuedNotice = useCallback(() => setQueuedNotice(null), [])
 
   // ---- regenerate ----------------------------------------------------
   const regen = useCallback(async () => {
@@ -1549,6 +1562,10 @@ export function usePortalStore() {
     stream,
     confirmQueue,
     devRow,
+    queuedNotice:
+      queuedNotice?.persona === activePersona && queuedNotice.channel === activeChannel
+        ? queuedNotice
+        : null,
     banner,
     alarms,
     assembled,
@@ -1567,6 +1584,7 @@ export function usePortalStore() {
     abortTurn,
     dismissStream,
     dismissDevRow,
+    dismissQueuedNotice,
     regen,
     continueTurn,
     restoredDraft,
