@@ -1,0 +1,41 @@
+{
+  "engines": [
+    {
+      "id": "koboldcpp",
+      "vmid": "101",
+      "unit_prefix": "koboldcpp",
+      "model_source": "flag",
+      "default_port": 5001,
+      "ready": {"path": "/api/v1/model"},
+      "ready_timeout_s": 900
+    },
+    {
+      "id": "strata-q4lite",
+      "vmid": "102",
+      "unit_prefix": "strata",
+      "exe_roots": ["/opt/strata/q4/"],
+      "model_source": "strata-preset",
+      "default_port": null,
+      "ready": {"path": "/health", "json_true": "loaded"},
+      "ready_timeout_s": 900
+    },
+    {
+      "id": "strata-flashnext",
+      "vmid": "102",
+      "unit_prefix": "strata",
+      "model_source": "strata-preset",
+      "default_port": null,
+      "ready": {"path": "/health", "json_true": "loaded"},
+      "ready_timeout_s": 900
+    },
+    {
+      "id": "radiance",
+      "vmid": "103",
+      "unit_prefix": "radiance",
+      "model_source": "docker-mount",
+      "default_port": 5001,
+      "ready": {"path": "/v1/models"},
+      "ready_timeout_s": 900
+    }
+  ]
+}

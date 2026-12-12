@@ -184,8 +184,9 @@ def _instruction(job: Dict[str, Any], state: str) -> str:
     re-derive which of them it was in.
     """
     if state == "failed":
-        return _INSTRUCTION_FAILED
-    kind = "promotion" if job.get("kind") == "promote" else "install"
+        return _INSTRUCTION_FAILED + (
+            _INSTRUCTION_FAILED_ACTIVATION if job.get("kind") == "activate" else "")
+    kind = {"promote": "promotion", "activate": "activation"}.get(str(job.get("kind")), "install")
     return _INSTRUCTION_OK[kind]
 
 
@@ -207,6 +208,13 @@ _INSTRUCTION_OK = {
         "(it parks for approval) and say so. Otherwise report that the copy "
         "finished and stop."
     ),
+    "activation": (
+        "This finished on the model host after your turn ended; nobody has just "
+        "asked you about it. :5001 answered with this model loaded, so it IS "
+        "live: say so in one short paragraph, with the VRAM used. A reason of "
+        "spilled_to_gtt means part of it did not fit in VRAM and runs at about "
+        "half speed; say that too. Do not swap anything again."
+    ),
 }
 
 _INSTRUCTION_FAILED = (
@@ -215,4 +223,10 @@ _INSTRUCTION_FAILED = (
     "the result above, and say what you would do about it. Do not retry it on "
     "your own: a repeat of the same call against the same cause spends an "
     "approval on a known failure."
+)
+
+_INSTRUCTION_FAILED_ACTIVATION = (
+    " This was a model swap, so first say what :5001 serves now: previous="
+    "restored means the old model is back, not_restored means nothing is "
+    "serving and a human should look now."
 )
