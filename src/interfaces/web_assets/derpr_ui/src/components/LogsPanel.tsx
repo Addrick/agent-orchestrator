@@ -11,6 +11,8 @@ import type { ContainerInfo, ContainerList, ContainerLogs, LogLine } from '../ty
 // as InfraPanel.
 
 const FOLLOW_MS = 5_000
+// Above the server's own 20 s SSH timeout, so its error arrives first.
+const READ_TIMEOUT_MS = 30_000
 const LINE_CHOICES = [200, 500, 1000, 2000, 5000]
 
 function errText(e: unknown): string {
@@ -31,6 +33,22 @@ function applyFilter(lines: LogLine[], filter: string): LogLine[] {
   const drop = filter.startsWith('!')
   const needle = (drop ? filter.slice(1) : filter).trim().toLowerCase()
   return needle ? lines.filter((l) => l.text.toLowerCase().includes(needle) !== drop) : lines
+}
+
+/** The first row showing in the pane, and how far below the pane's top it is.
+ *  Row offsets are relative to the pane, which is positioned. */
+function topRow(pane: HTMLElement): { row: HTMLElement; top: number } | null {
+  const rows = pane.children
+  let lo = 0
+  let hi = rows.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    const r = rows[mid] as HTMLElement
+    if (r.offsetTop + r.offsetHeight > pane.scrollTop) hi = mid
+    else lo = mid + 1
+  }
+  const row = rows[lo] as HTMLElement | undefined
+  return row ? { row, top: row.offsetTop - pane.scrollTop } : null
 }
 
 export function LogsPanel() {
@@ -54,7 +72,7 @@ export function LogsPanel() {
     let alive = true
     const load = async () => {
       try {
-        const res = await runInfraLookup<ContainerList>({ lookup: 'list_containers' })
+        const res = await runInfraLookup<ContainerList>({ lookup: 'list_containers' }, READ_TIMEOUT_MS)
         if (!alive) return
         if (res.status === 'ok') setContainers(res.containers)
         setListErr(res.status === 'ok' ? '' : res.message || 'list failed')
@@ -77,11 +95,10 @@ export function LogsPanel() {
     const load = async () => {
       setLoading(true)
       try {
-        const res = await runInfraLookup<ContainerLogs>({
-          lookup: 'container_logs',
-          container: selected,
-          lines: count,
-        })
+        const res = await runInfraLookup<ContainerLogs>(
+          { lookup: 'container_logs', container: selected, lines: count },
+          READ_TIMEOUT_MS,
+        )
         if (!alive) return
         if (res.status === 'ok') {
           setLog({ container: selected, lines: res.lines, readAt: new Date() })
@@ -111,11 +128,17 @@ export function LogsPanel() {
   const current = log && log.container === selected ? log : null
   const shown = useMemo(() => applyFilter(current?.lines ?? [], filter), [current, filter])
 
-  // Stay pinned to the newest line unless the reader scrolled up.
+  // Stay pinned to the newest line unless the reader scrolled up. Then hold the
+  // row they are on: each read drops as many old lines off the top as it adds.
   const pane = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const held = useRef<ReturnType<typeof topRow>>(null)
   useLayoutEffect(() => {
-    if (pinned.current && pane.current) pane.current.scrollTop = pane.current.scrollHeight
+    const el = pane.current
+    if (!el) return
+    if (pinned.current) el.scrollTop = el.scrollHeight
+    else if (held.current?.row.isConnected) el.scrollTop = held.current.row.offsetTop - held.current.top
+    held.current = topRow(el)
   }, [shown])
 
   const pick = (name: string) => {
@@ -124,18 +147,23 @@ export function LogsPanel() {
     writePref('logs_container', name)
   }
 
-  const rows = useMemo(
-    () =>
-      shown.map((l, i) => (
-        <div key={i} className="logs-line">
+  // Keyed by docker's stamp, not by index, so a line keeps its row across reads.
+  const rows = useMemo(() => {
+    const seen = new Map<string, number>()
+    return shown.map((l) => {
+      const ts = l.ts ?? ''
+      const n = seen.get(ts) ?? 0
+      seen.set(ts, n + 1)
+      return (
+        <div key={`${ts}#${n}`} className="logs-line">
           <span className="logs-ts" title={fmtWhenFull(l.ts)}>
             {stamp(l.ts)}
           </span>
           <span>{l.text}</span>
         </div>
-      )),
-    [shown],
-  )
+      )
+    })
+  }, [shown])
 
   return (
     <div className="col convo infra logs" style={{ gridColumn: '2 / 5', padding: '16px 20px' }}>
@@ -219,6 +247,7 @@ export function LogsPanel() {
               onScroll={(e) => {
                 const el = e.currentTarget
                 pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+                held.current = topRow(el)
               }}
             >
               {!selected && <div className="dimrow">Pick a container.</div>}

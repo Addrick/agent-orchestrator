@@ -7,7 +7,7 @@ every other node call. The chatbot deliberately does not mount the docker
 socket: that would make it root on CT100.
 
 Log text is whatever a container printed, so it is scrubbed of known secrets
-here, line by line (the scrubber skips its pattern pass on very long strings),
+here, line by line, after the pieces docker splits a long line into are joined,
 and ``container_logs`` is ``produces_untrusted``. No persona ships with either.
 """
 
@@ -17,7 +17,7 @@ import re
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from src.proxmox.ssh import SSHRunner, derpr_host_runner, run_node_command
-from src.security.scrubber import get_scrubber
+from src.security.scrubber import MAX_PATTERN_SCAN_LEN, get_scrubber, redact_patterns
 
 if TYPE_CHECKING:
     from src.tools.tool_manager import ToolManager
@@ -31,6 +31,11 @@ MAX_LINES = 5000
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 #: ``docker logs --timestamps`` puts an RFC 3339 UTC stamp before every line.
 _STAMP_RE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) ?(.*)", re.S)
+#: Docker stores a line in 16 KiB pieces and stamps each one, so a long line
+#: arrives with stamps inside it. The slack covers a character split between two
+#: pieces, which decodes to longer replacement characters.
+_PIECE_RE = re.compile(
+    rb"(.{16384,16400}?)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{9}Z(?: |$)", re.S)
 #: Terminal colour and cursor sequences.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -40,14 +45,29 @@ def _error(message: str) -> Dict[str, Any]:
 
 
 def _scrub(text: str) -> str:
-    return str(get_scrubber().scrub(text))
+    text = str(get_scrubber().scrub(text))
+    # The scrubber skips its pattern pass on strings this long; logs need it.
+    return redact_patterns(text) if len(text) > MAX_PATTERN_SCAN_LEN else text
+
+
+def _join_pieces(text: str) -> str:
+    """Drop the stamps docker put inside a long line. Runs before the scrub: a
+    stamp in the middle of a secret would hide it."""
+    data = text.encode("utf-8")
+    out, pos = [], 0
+    while m := _PIECE_RE.match(data, pos):
+        out.append(m.group(1))
+        pos = m.end()
+    return (b"".join(out) + data[pos:]).decode("utf-8") if out else text
 
 
 def _failure(res: Dict[str, Any]) -> Dict[str, Any]:
     """Docker's own words when it gave any: the verb merges them into stdout."""
-    said = str(res.get("stderr") or "").strip() or str(res.get("stdout") or "").strip()[-500:]
-    message = str(res.get("message") or "unknown error")
-    return _error(_scrub(f"{message}: {said}" if said else message))
+    # Scrub before cutting: half a secret is not recognised.
+    said = (_scrub(str(res.get("stderr") or "")).strip()
+            or _scrub(str(res.get("stdout") or "")).strip()[-500:])
+    message = _scrub(str(res.get("message") or "unknown error"))
+    return _error(f"{message}: {said}" if said else message)
 
 
 def _parse_lines(stdout: str) -> List[Dict[str, Optional[str]]]:
@@ -58,7 +78,7 @@ def _parse_lines(stdout: str) -> List[Dict[str, Optional[str]]]:
         m = _STAMP_RE.fullmatch(raw)
         if m is None and i == 0:
             continue
-        ts, text = (m.group(1), m.group(2)) if m else (None, raw)
+        ts, text = (m.group(1), _join_pieces(m.group(2))) if m else (None, raw)
         out.append({"ts": ts, "text": _scrub(_ANSI_RE.sub("", text).rstrip("\r"))})
     return out
 
