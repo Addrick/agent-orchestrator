@@ -9,9 +9,10 @@ import { Inspector } from './components/Inspector'
 import { NewPersonaModal } from './components/NewPersonaModal'
 import { MemoryPanel } from './components/MemoryPanel'
 import { InfraPanel } from './components/InfraPanel'
+import { LogsPanel } from './components/LogsPanel'
 import { StatusLine } from './components/StatusLine'
 
-export type PortalView = 'chat' | 'memory' | 'infra'
+export type PortalView = 'chat' | 'memory' | 'infra' | 'logs'
 
 interface Collapsed {
   rail: boolean
@@ -68,6 +69,8 @@ export default function App() {
           </>
         ) : view === 'memory' ? (
           <MemoryPanel />
+        ) : view === 'logs' ? (
+          <LogsPanel />
         ) : (
           <InfraPanel />
         )}

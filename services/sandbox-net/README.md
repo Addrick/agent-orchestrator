@@ -1,4 +1,4 @@
-# `services/sandbox-net` — each sandbox box's LAN switch (DP-465)
+# `services/sandbox-net` — host derpr's node verbs: sandbox LAN switch (DP-465), container logs (DP-540)
 
 These live on **host `derpr`** (`10.0.0.74`), which holds `codr-vm` (VM200,
 `10.0.0.75`) and `stagr-vm` (VM201, `10.0.0.76`) and their firewall files.
@@ -9,10 +9,12 @@ derpr reaches them over its **second** node key; the first key and
 | File | On host derpr at | What it is |
 |---|---|---|
 | `agent-net` | `/usr/local/sbin/agent-net` | `agent-net <codr\|stagr> lan on\|off\|status\|conns`. Flips `GROUP agent-lan # TOGGLE lan` in the box's `.fw` (a leading `\|` = off), recompiles, and on `off` deletes the box's LAN conntrack flows outside its always-on rules. Also the boxes' hookscript: `agent-net <vmid> pre-start` turns LAN off. |
-| `derpr-net-wrapper` | `/usr/local/bin/derpr-net-wrapper` | Forced command for the second key: only the `agent-net` verbs above and the drift-check hash of these two files. |
+| `derpr-net-wrapper` | `/usr/local/bin/derpr-net-wrapper` | Forced command for the second key: only the `agent-net` and `derpr-docker-logs` verbs and the drift-check hash of these files. |
+| `derpr-docker-logs` | `/usr/local/sbin/derpr-docker-logs` | `derpr-docker-logs list \| tail <container> <n>`: read-only `docker ps -a` / `docker logs` in CT100, for the portal's LOGS panel (DP-540). |
 
 Like `derpr-pve-wrapper`, the wrapper is the second half of every tool that
-uses it: change it in the same commit as `src/stagr/net.py`, redeploy, and
+uses it: change it in the same commit as `src/stagr/net.py` or
+`src/proxmox/container_logs.py`, redeploy, and
 verify with the container's key. `tests/services/test_net_wrapper.py` feeds
 every argv derpr emits through it.
 
@@ -32,8 +34,9 @@ every argv derpr emits through it.
 ## Deploying
 
 ```bash
-scp services/sandbox-net/{agent-net,derpr-net-wrapper} root@10.0.0.74:/tmp/
+scp services/sandbox-net/{agent-net,derpr-net-wrapper,derpr-docker-logs} root@10.0.0.74:/tmp/
 ssh root@10.0.0.74 'install -m 0755 /tmp/agent-net /usr/local/sbin/agent-net \
+  && install -m 0755 /tmp/derpr-docker-logs /usr/local/sbin/derpr-docker-logs \
   && install -m 0755 /tmp/derpr-net-wrapper /usr/local/bin/derpr-net-wrapper \
   && mkdir -p /var/lib/vz/snippets && ln -sf /usr/local/sbin/agent-net /var/lib/vz/snippets/agent-net-hook \
   && qm set 200 --hookscript local:snippets/agent-net-hook \
