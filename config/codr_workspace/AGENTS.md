@@ -32,6 +32,25 @@ worktrees/<ticket>/    the ticket's worktree, branch ticket/<ticket>, cut from m
   to `.gitignore` in the same commit.
 - **Run the tests inside the worktree**, from its top folder, the way the check will.
   Tests run from anywhere else test different files.
+- **Start anything that runs longer than a minute in the background, and wait on its
+  PID.** A command still holding the shell when its timeout ends is killed, with
+  everything it started. Put `cd` on its own line: `cd dir && command &` keeps the shell.
+
+  ```
+  cd worktrees/<ticket>
+  setsid nohup python3 -m unittest discover -s tests > /tmp/<ticket>.log 2>&1 < /dev/null &
+  echo $! > /tmp/<ticket>.pid
+  ```
+
+  Then wait, at most 10 minutes per call, with the tool's own timeout set above that:
+  `timeout 600 tail --pid=$(cat /tmp/<ticket>.pid) -f /dev/null; echo rc=$?`. `rc=124`
+  means it is still running. Read the log (`tail -5 /tmp/<ticket>.log`) in a separate call
+  before you wait again: DERPR stops a turn that makes the same call 3 times in a row, or
+  that shows no progress for 15 minutes.
+- **Never wait with `pgrep -f` or `pkill -f`.** The pattern is also in your own command
+  line, so it matches the shell doing the waiting: the loop never ends, and the process
+  always looks alive. A log that stops without its final result line means the run was
+  killed, not that it passed.
 - There is no remote: no fetch, no push, no pull requests. The box has no internet, so
   nothing can be installed. If a package you need is missing, say so with `notify_adam`
   instead of working around it.
