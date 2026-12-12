@@ -12,6 +12,8 @@ services/pve/derpr-pve-wrapper    text eol=lf
 services/pve/derpr-model-tier     text eol=lf
 services/pve/*.in                 text eol=lf
 services/pve/derpr-egress         text eol=lf
+services/pve/derpr_models.py      text eol=lf
+services/pve/engines.json         text eol=lf
 
 # DP-456/DP-465: the egress container's files and host derpr's LAN switch, same reason.
 services/egress/**                text eol=lf
