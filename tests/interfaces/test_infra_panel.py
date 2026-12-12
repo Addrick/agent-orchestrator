@@ -213,6 +213,8 @@ def test_lookup_runs_unaudited_and_requires_the_token(token_set):
     ({"lookup": "install_model", "repo": "o/m"}, "lookup must be one of"),
     ({"lookup": "hf_files"}, "hf_files requires repo"),
     ({"lookup": "install_status", "job_id": "x", "cmd": "rm"}, "does not accept"),
+    ({"lookup": "container_logs"}, "container_logs requires container"),
+    ({"lookup": "container_logs", "container": "c", "since": "1h"}, "does not accept"),
     ({"action": "hf_search", "query": "x"}, "lookup must be one of"),
 ])
 def test_lookup_rejects_bad_bodies_without_executing(token_set, body, fragment):
@@ -222,6 +224,19 @@ def test_lookup_rejects_bad_bodies_without_executing(token_set, body, fragment):
     assert r.status_code == 400
     assert fragment in r.json()["error"]
     assert fake.calls == []
+
+
+def test_container_logs_need_the_token_and_stay_off_the_open_status_route(token_set):
+    """DP-540: GETs are open, and logs hold customer mail and prompts."""
+    adapter, fake, _ = _make_adapter()
+    body = {"lookup": "container_logs", "container": "chatbot", "lines": 200}
+    with TestClient(adapter.app) as client:
+        assert client.post("/api/v1/infra/lookup", json=body).status_code == 401
+        client.get("/api/v1/infra/status")
+        assert not {"container_logs", "list_containers"} & {n for n, _ in fake.calls}
+        fake.calls.clear()
+        assert client.post("/api/v1/infra/lookup", headers=AUTH, json=body).status_code == 200
+    assert fake.calls == [("container_logs", {"container": "chatbot", "lines": "200"})]
 
 
 def test_status_reports_hf_enabled_flag(token_set, monkeypatch):

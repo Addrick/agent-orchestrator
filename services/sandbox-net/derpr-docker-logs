@@ -1,0 +1,35 @@
+#!/bin/bash
+# derpr-docker-logs: read-only view of CT100's docker containers (DP-540).
+#
+# Runs on host `derpr` (10.0.0.74), which holds CT100, where every production
+# container runs. Installed at /usr/local/sbin/derpr-docker-logs. derpr reaches
+# it over its second node key, gated by derpr-net-wrapper. This is why the
+# chatbot needs no docker socket: the socket is root on CT100, this only reads.
+#
+#   derpr-docker-logs list                    one name|state|status|image per line
+#   derpr-docker-logs tail <container> <n>    last n lines, each with docker's UTC timestamp
+set -euo pipefail
+
+CT=100
+MAX_LINES=5000
+MAX_BYTES=1000000
+
+die() { echo "derpr-docker-logs: $1" >&2; exit 1; }
+usage() { die "usage: derpr-docker-logs list | tail <container> <lines 1-$MAX_LINES>"; }
+
+case "${1:-}" in
+  list)
+    [ "$#" -eq 1 ] || usage
+    exec pct exec "$CT" -- docker ps -a --format '{{.Names}}|{{.State}}|{{.Status}}|{{.Image}}'
+    ;;
+  tail)
+    [ "$#" -eq 3 ] || usage
+    [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || die "not a container name"
+    { [[ "$3" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$3" -le "$MAX_LINES" ]; } || usage
+    # 2>&1 inside the CT: docker replays the container's stderr on its own, and
+    # one stream keeps the two in order. The byte cap keeps the newest output.
+    pct exec "$CT" -- sh -c 'docker logs --timestamps --tail "$1" "$2" 2>&1' _ "$3" "$2" \
+      | tail -c "$MAX_BYTES"
+    ;;
+  *) usage ;;
+esac

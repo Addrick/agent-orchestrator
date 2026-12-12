@@ -611,7 +611,7 @@ export async function runInfraAction(action: InfraAction): Promise<InfraActionRe
   return body as InfraActionResult
 }
 
-/** DP-536: a read with an argument (hf_search / hf_files / install_status).
+/** DP-536: a read with an argument (hf_search, container_logs, …).
  *  A POST because it reaches HuggingFace or the node, so it needs the token. */
 export async function runInfraLookup<T>(lookup: InfraLookup): Promise<T> {
   const r = await fetch(`${BASE}/api/v1/infra/lookup`, {

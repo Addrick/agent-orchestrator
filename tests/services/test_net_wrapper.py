@@ -18,6 +18,7 @@ from typing import Dict, List, Sequence
 import pytest
 
 from config import global_config
+from src.proxmox.container_logs import ContainerLogsHandler
 from src.proxmox.artifacts import NET_NODE_ARTIFACTS, NET_SERVICES_DIR, check_node_artifacts
 from src.proxmox.ssh import SSHResult
 from src.stagr.handler import StagrToolHandler
@@ -64,7 +65,7 @@ class NetRecorder:
     async def run(self, argv: Sequence[str]) -> SSHResult:
         a = list(argv)
         self.calls.append(a)
-        if a[0] == "sha256sum":
+        if a[0] in ("sha256sum", "/usr/local/sbin/derpr-docker-logs"):
             return SSHResult(0, "", "")
         if a[3] in ("on", "off"):
             self.on[a[1]] = a[3] == "on"
@@ -94,6 +95,10 @@ def emitted(monkeypatch) -> List[List[str]]:
         for box in ("codr", "stagr"):
             await handler._set_sandbox_net(box, "lan", "off", confirm=True)
         await handler._request_network("lan", "x")
+        logs = ContainerLogsHandler(net)  # type: ignore[arg-type]
+        await logs._list_containers()
+        await logs._container_logs("prod-zammad-nginx-1")
+        await logs._container_logs("zammad_webhook_proxy", "5000")
         await check_node_artifacts(net, NET_SERVICES_DIR, NET_NODE_ARTIFACTS)  # type: ignore[arg-type]
 
     asyncio.run(drive())
@@ -111,6 +116,9 @@ def test_the_lan_shapes_are_covered(emitted):
         for verb in ("status", "conns", "on", "off"):
             assert ["/usr/local/sbin/agent-net", box, "lan", verb] in emitted, (box, verb)
     assert ["sha256sum", *(p for _, p in NET_NODE_ARTIFACTS)] in emitted
+    # DP-540: the container-log reads.
+    assert ["/usr/local/sbin/derpr-docker-logs", "list"] in emitted
+    assert ["/usr/local/sbin/derpr-docker-logs", "tail", "zammad_webhook_proxy", "5000"] in emitted
 
 
 @pytest.mark.parametrize("cmd", [
@@ -127,6 +135,13 @@ def test_the_lan_shapes_are_covered(emitted):
     "/usr/local/sbin/agent-net 201 pre-start",
     "/usr/local/sbin/derpr-egress stagr on",
     "sha256sum /etc/shadow",
+    "/usr/local/sbin/derpr-docker-logs",
+    "/usr/local/sbin/derpr-docker-logs list all",
+    "/usr/local/sbin/derpr-docker-logs tail chatbot",
+    "/usr/local/sbin/derpr-docker-logs tail --details 10",
+    "/usr/local/sbin/derpr-docker-logs tail chatbot all",
+    "/usr/local/sbin/derpr-docker-logs tail ../x 10",
+    "/usr/local/sbin/derpr-docker-logs exec chatbot 10",
     "sha256sum /usr/local/sbin/agent-net /usr/local/bin/derpr-net-wrapper",
 ])
 def test_hostile_shapes_are_refused(wrapper, cmd):

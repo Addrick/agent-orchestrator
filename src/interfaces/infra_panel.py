@@ -32,6 +32,10 @@ is a POST (operator-gated by the same middleware) but writes no audit row.
 conversation to resume, so the declaration is stripped here and the node's
 completion ping finds nothing parked, which it already treats as normal.
 
+DP-540 adds the LOGS panel's two lookups, ``list_containers`` and
+``container_logs``. Logs hold customer mail and prompts, so they must stay
+lookups (operator-gated POSTs) and never join the open status GET.
+
 ``offered`` is the exposure policy for this caller (DP-404): the fixed set
 below, intersected with what is actually registered. A tool outside it is
 refused by ``execute_tool`` itself, so the route cannot be used to reach an
@@ -74,6 +78,8 @@ INFRA_LOOKUPS: Dict[str, FrozenSet[str]] = {
     "hf_search": frozenset({"query", "limit"}),
     "hf_files": frozenset({"repo"}),
     "install_status": frozenset({"job_id"}),
+    "list_containers": frozenset(),
+    "container_logs": frozenset({"container", "lines"}),
 }
 
 #: What each request still needs once its fields are well-typed.
@@ -84,6 +90,7 @@ _REQUIRED: Dict[str, Tuple[str, ...]] = {
     "hf_search": ("query",),
     "hf_files": ("repo",),
     "install_status": ("job_id",),
+    "container_logs": ("container",),
 }
 
 INFRA_TOOLS: FrozenSet[str] = (

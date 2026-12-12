@@ -6,8 +6,11 @@ parks them for human approval regardless of persona execution mode;
 ``reboot_node`` is additionally ``irreversible``. Read tools (`pve_status`,
 `list_models`, `gpu_status`) are ungated.
 
-All results originate from infra we control (not attacker text) →
-``produces_untrusted: False``; ``locality: "network"`` (SSH to the node);
+Results originate from infra we control (not attacker text) →
+``produces_untrusted: False``, except ``container_logs`` (DP-540): a log holds
+whatever the container printed, customer mail and web requests included. That tool
+and ``list_containers`` serve the portal's LOGS panel; no persona ships with them.
+``locality: "network"`` (SSH to the node);
 ``sensitivity: "internal"``.
 
 ⚠️ **Every WRITE tool here is ``exfil_capable: False`` (DP-265).** Read the
@@ -38,9 +41,10 @@ write tool is ever added to this persona.
 from typing import Any, Dict, List
 
 
-def _caps(*, irreversible: bool = False, exfil_capable: bool = True) -> Dict[str, Any]:
+def _caps(*, irreversible: bool = False, exfil_capable: bool = True,
+          untrusted: bool = False) -> Dict[str, Any]:
     caps: Dict[str, Any] = {
-        "produces_untrusted": False,
+        "produces_untrusted": untrusted,
         "irreversible": irreversible,
         "locality": "network",
         "sensitivity": "internal",
@@ -262,6 +266,44 @@ PROXMOX_TOOLS: List[Dict[str, Any]] = [
                     },
                 },
                 "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "is_write": False,
+        "service_binding": "proxmox",
+        "capabilities": _caps(),
+        "function": {
+            "name": "list_containers",
+            "description": (
+                "Every docker container on the production docker host, running or "
+                "not: name, state, status and image."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "is_write": False,
+        "service_binding": "proxmox",
+        "capabilities": _caps(untrusted=True),
+        "function": {
+            "name": "container_logs",
+            "description": (
+                "The newest log lines of one docker container, oldest first, each "
+                "with its UTC timestamp. Known secrets are redacted."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "container": {
+                        "type": "string",
+                        "description": "Container name exactly as list_containers reports it.",
+                    },
+                    "lines": {"type": "integer", "description": "How many lines, 1 to 5000. Default 500."},
+                },
+                "required": ["container"],
             },
         },
     },
