@@ -36,9 +36,6 @@ esac
 read -ra a <<< "$cmd"
 n=${#a[@]}
 vmid='^[0-9]+$'
-unit='^[A-Za-z0-9._@-]+$'
-gguf='^/opt/koboldcpp/models/[A-Za-z0-9._-]+\.gguf$'
-rad='^/srv/models/rad/[A-Za-z0-9._-]+\.rad$'  # CT103's Radiance models (DP-534)
 vram='^/sys/class/drm/card[0-9]+/device/mem_info_vram_(total|used)$'
 # DP-265 install arguments. These mirror, character for character, the gates in
 # src/huggingface/handler.py and in derpr-model-install itself. Three copies is
@@ -57,6 +54,10 @@ installer='/usr/local/sbin/derpr-model-install'
 # models by filename inside two fixed directories the script owns, so no path
 # component ever crosses this boundary.
 tierer='/usr/local/sbin/derpr-model-tier'
+# DP-538: every engine's model list, and the swap between them. `munit` admits
+# only the registry's unit families, so this verb cannot name another service.
+models='/usr/local/sbin/derpr-models'
+munit='^(koboldcpp|strata|radiance)(-[A-Za-z0-9._-]+)?\.service$'
 gbase='^[A-Za-z0-9._-]+\.gguf$'
 # DP-456 stagr web access; DP-465 per-box WAN.
 egress='/usr/local/sbin/derpr-egress'
@@ -69,10 +70,10 @@ case "${a[0]:-}" in
   uptime) [ "$n" -eq 1 ] && allow ;;
 
   # DP-418: derpr's startup drift check hashes the deployed artifacts. One
-  # exact argv -- these six paths, this order (src/proxmox/artifacts.py
+  # exact argv -- these eight paths, this order (src/proxmox/artifacts.py
   # NODE_ARTIFACTS) -- so it can read nothing else on the node.
   sha256sum)
-    [ "$cmd" = "sha256sum /usr/local/bin/derpr-pve-wrapper /usr/local/sbin/derpr-model-install /usr/local/sbin/derpr-model-tier /usr/local/share/derpr/koboldcpp-model.service.in /usr/local/share/derpr/gguf_header.py /usr/local/sbin/derpr-egress" ] && allow ;;
+    [ "$cmd" = "sha256sum /usr/local/bin/derpr-pve-wrapper /usr/local/sbin/derpr-model-install /usr/local/sbin/derpr-model-tier /usr/local/share/derpr/koboldcpp-model.service.in /usr/local/share/derpr/gguf_header.py /usr/local/sbin/derpr-egress /usr/local/sbin/derpr-models /usr/local/share/derpr/engines.json" ] && allow ;;
   reboot) [ "$n" -eq 1 ] && allow ;;
 
   # DP-265: the ONE node-side verb for HuggingFace model provisioning. `run` is
@@ -99,6 +100,14 @@ case "${a[0]:-}" in
        && [[ "${a[3]}" =~ $jobid ]]; then allow; fi
     ;;
 
+  # DP-538: `run-activate` is deliberately absent -- systemd's verb, not sshd's.
+  "$models")
+    if [ "${a[1]:-}" = list ] && [ "$n" -eq 2 ]; then allow; fi
+    if [ "${a[1]:-}" = activate ] && [ "$n" -eq 5 ] \
+       && [[ "${a[2]}" =~ $vmid ]] && [[ "${a[3]}" =~ $munit ]] \
+       && [[ "${a[4]}" =~ $jobid ]]; then allow; fi
+    ;;
+
   # DP-456/DP-465: each sandbox box's WAN switch and host allowlist. The verb
   # re-checks its arguments and forwards them into the egress container;
   # `domain` mirrors its gate.
@@ -116,24 +125,6 @@ case "${a[0]:-}" in
     ;;&
   pct)
     if [ "${a[1]:-}" = exec ] && [[ "${a[2]:-}" =~ $vmid ]] && [ "${a[3]}" = -- ]; then
-      if [ "${a[4]:-}" = systemctl ]; then
-        case "${a[5]:-}" in
-          is-active) [ "$n" -eq 7 ] && [[ "${a[6]}" =~ $unit ]] && allow ;;
-          enable|disable)
-            [ "$n" -eq 8 ] && [ "${a[6]}" = --now ] && [[ "${a[7]}" =~ $unit ]] && allow ;;
-          show)
-            [ "$n" -eq 9 ] && [[ "${a[6]}" =~ $unit ]] \
-              && [ "${a[7]}" = --property=ExecStart ] && [ "${a[8]}" = --value ] && allow ;;
-          # DP-332: the unit inventory list_models discovers from. Emitted
-          # UNFILTERED — SSHRunner rejects `*`, so the koboldcpp- anchoring
-          # happens in Python, not as a remote glob.
-          list-unit-files)
-            [ "$n" -eq 9 ] && [ "${a[6]}" = --type=service ] \
-              && [ "${a[7]}" = --no-legend ] && [ "${a[8]}" = --no-pager ] && allow ;;
-        esac
-      fi
-      if [ "${a[4]:-}" = test ] && [ "${a[5]:-}" = -f ] && [ "$n" -eq 7 ] \
-         && { [[ "${a[6]}" =~ $gguf ]] || [[ "${a[6]}" =~ $rad ]]; }; then allow; fi
       # DP-332 gpu_status: discover the DRM card, then read its VRAM counters.
       if [ "${a[4]:-}" = ls ] && [ "$n" -eq 6 ] \
          && [ "${a[5]}" = /sys/class/drm ]; then allow; fi

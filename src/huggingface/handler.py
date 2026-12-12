@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 _INSTALL_SCRIPT = "/usr/local/sbin/derpr-model-install"
 
 #: A friendly model name → the unit stem ``koboldcpp-<name>.service``.
-#: Narrower than the unit charset ``ProxmoxToolHandler._UNIT_RE`` accepts on
+#: Narrower than the unit charset the node's own listing reports on
 #: *discovery*, because this one is **minted** from a model-supplied string: a
 #: name we create has to be one that discovery can later read back, and dots or
 #: ``@`` in a unit stem mean something to systemd that we do not want chosen for
@@ -127,6 +127,13 @@ _STATUS_FIELDS: Dict[str, type] = {
     # the file (grid for a hybrid, swap for a dense model).
     "kv_precision": str,
     "cache_mode": str,
+    # DP-538: an "activate" job (derpr-models). `previous` is what became of the
+    # model it replaced after a failure: restored, not_restored or none.
+    "engine": str,
+    "host_vmid": str,
+    "previous": str,
+    "vram_used_mib": int,
+    "gtt_used_mib": int,
     # DP-360: blocks holding a recurrent state instead of a KV cache. Non-zero
     # means hybrid, which is what decides whether --smartcachegrid can do
     # anything for the unit. Reported rather than inferred from an
@@ -524,7 +531,8 @@ def _kv_measurement_note(job: Dict[str, Any]) -> Optional[str]:
     The header shape still ships in the job status. It is read off the file,
     not derived, and it is useful. What is gone is the multiplication.
 
-    Installs only. ``job_status`` reads promote jobs (``derpr-model-tier``) out
+    Installs only. An activation (DP-538) reports the VRAM it measured itself.
+    ``job_status`` reads promote jobs (``derpr-model-tier``) out
     of the same JOBS_DIR under the same schema, and a promotion creates no
     unit, sets no contextsize and reads no header -- it copies weights to the
     SSD. Telling its operator to "read gpu_status before the unit is first
@@ -532,7 +540,7 @@ def _kv_measurement_note(job: Dict[str, Any]) -> Optional[str]:
     about a unit that is usually already serving, and `completion.py` posts
     this straight to Discord. Same branch `_instruction` takes.
     """
-    if job.get("state") != "done" or job.get("kind") == "promote":
+    if job.get("state") != "done" or job.get("kind") in ("promote", "activate"):
         return None
     note = (
         "Size this unit's contextsize by measurement, not by arithmetic: read "

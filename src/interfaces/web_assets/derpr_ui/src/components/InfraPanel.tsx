@@ -5,6 +5,7 @@ import type {
   InfraAction,
   InfraGuest,
   InfraModel,
+  InfraModelHost,
   InfraStatus,
   InstallJob,
   InstallStatusResult,
@@ -57,6 +58,9 @@ function jobLine(j: InstallJob): string {
     parts.push(`${gib(j.downloaded_bytes)} / ${gib(j.size_bytes)} (${pct}%)`)
   }
   if (j.reason) parts.push(`reason: ${j.reason}`)
+  if (j.vram_used_mib) parts.push(`${(j.vram_used_mib / 1024).toFixed(1)} GiB VRAM`)
+  if (j.previous === 'restored') parts.push('previous model is back')
+  if (j.previous === 'not_restored') parts.push('⚠️ previous model did NOT come back: :5001 is down')
   if (j.cache_mode) parts.push(`cache ${j.cache_mode}`)
   return parts.join(' · ')
 }
@@ -80,12 +84,24 @@ function guestConfirm(verb: 'start' | 'stop' | 'reboot', g: InfraGuest): string 
   return `Reboot ${label}?${hostNote}`
 }
 
-function modelConfirm(m: InfraModel): string {
+function doneHint(kind?: string): string {
+  if (kind === 'promote') return 'promoted: activate it again to switch :5001'
+  if (kind === 'activate') return 'serving on :5001'
+  return 'installed, disabled: activate it under Models'
+}
+
+/** `hosts` decides whether the swap also changes which container runs. */
+function modelConfirm(m: InfraModel, hosts: InfraModelHost[]): string {
+  const others = hosts.filter((h) => h.running && h.vmid !== m.host_vmid).map((h) => `CT${h.vmid}`)
+  const move =
+    m.tier === 'cold' || hosts.some((h) => h.running && h.vmid === m.host_vmid)
+      ? ''
+      : ` ${others.length ? `${others.join(', ')} is shut down and ` : ''}CT${m.host_vmid} is started.`
   const cold =
     m.tier === 'cold'
       ? ' It is on the cold tier: it promotes first, which takes minutes.'
       : ''
-  return `Switch :5001 to ${m.name}? :5001 serves nothing while the new model loads.${cold}`
+  return `Switch :5001 to ${m.unit}? :5001 serves nothing while the new model loads; if it fails, the current one is put back.${move}${cold}`
 }
 
 const NODE_CONFIRM =
@@ -213,7 +229,7 @@ export function InfraPanel() {
           action.action === 'install_model'
             ? `install ${action.name}`
             : action.action === 'set_active_model'
-              ? `promote ${action.name}`
+              ? `${res.state === 'promoting' ? 'promote' : 'activate'} ${action.name}`
               : action.action
         setJobs((js) => [{ job_id: jobId, label }, ...js.filter((j) => j.job_id !== jobId)])
         void checkJob(jobId)
@@ -266,7 +282,7 @@ export function InfraPanel() {
   const models = status?.models
   const net = status?.net
   const canAct = operator && !busy && !pending
-  const hasHosts = models?.status === 'ok' && models.models.some((m) => m.host_vmid || m.engine)
+  const hosts = models?.status === 'ok' ? (models.hosts ?? []) : []
 
   // DP-535: the confirm only exists to warn that stagr's LAN gets switched on.
   // When it is already on (and WAN off, which the handler requires anyway),
@@ -446,23 +462,44 @@ export function InfraPanel() {
           {models?.status === 'error' && <SectionError message={models.message} />}
           {models?.status === 'ok' && (
             <>
-              {models.unavailable?.map((u) => (
-                <div key={u.host_vmid} className="dimrow" style={{ fontSize: 11 }}>
-                  CT{u.host_vmid}: {u.reason}
-                </div>
-              ))}
+              {hosts.map((h) =>
+                h.running && !h.error ? null : (
+                  <div key={h.vmid} className="dimrow" style={{ fontSize: 11 }}>
+                    CT{h.vmid}: {h.error || `stopped; models as of ${new Date(h.as_of ?? '').toLocaleString()}`}
+                  </div>
+                ),
+              )}
               {models.models.length === 0 && (
                 <div className="dimrow">No switchable models reported.</div>
               )}
               <table className="infra-table">
+                <thead>
+                  <tr style={{ textAlign: 'left', opacity: 0.6, fontSize: 11 }}>
+                    <th>model</th>
+                    <th>engine</th>
+                    <th>file</th>
+                    <th>tier</th>
+                    <th>ctx · kv</th>
+                    <th>state</th>
+                    <th />
+                  </tr>
+                </thead>
                 <tbody>
                   {models.models.map((m) => {
                     const active = m.state === 'active'
                     return (
-                      <tr key={m.name}>
-                        <td>
+                      <tr key={m.unit}>
+                        <td title={m.unit}>
                           <span className={'infra-dot' + (active ? ' on' : '')} />
                           {m.name}
+                        </td>
+                        <td style={{ opacity: 0.7, whiteSpace: 'nowrap' }}>
+                          {m.engine || ''}
+                          {m.host_vmid ? ` · CT${m.host_vmid}` : ''}
+                        </td>
+                        <td style={{ opacity: 0.7, fontSize: 11, overflowWrap: 'anywhere' }}>
+                          {m.file || ''}
+                          {m.size_bytes ? ` (${gib(m.size_bytes)})` : ''}
                         </td>
                         <td>
                           <span
@@ -481,12 +518,6 @@ export function InfraPanel() {
                           {m.contextsize ? `${Math.round(m.contextsize / 1024)}k ctx` : ''}
                           {m.quantkv !== undefined ? ` · kv ${KV_NAMES[m.quantkv] ?? m.quantkv}` : ''}
                         </td>
-                        {hasHosts && (
-                          <td style={{ opacity: 0.7, whiteSpace: 'nowrap' }}>
-                            {m.engine || ''}
-                            {m.host_vmid ? ` · CT${m.host_vmid}` : ''}
-                          </td>
-                        )}
                         <td style={{ opacity: 0.7 }}>{m.state}</td>
                         <td style={{ textAlign: 'right' }}>
                           {active ? (
@@ -496,7 +527,7 @@ export function InfraPanel() {
                               className="btn"
                               disabled={!canAct}
                               onClick={() =>
-                                ask({ action: 'set_active_model', name: m.name }, modelConfirm(m))
+                                ask({ action: 'set_active_model', name: m.unit }, modelConfirm(m, hosts))
                               }
                             >
                               activate
@@ -508,6 +539,11 @@ export function InfraPanel() {
                   })}
                 </tbody>
               </table>
+              {models.skipped?.map((m) => (
+                <div key={m.unit} className="dimrow" style={{ fontSize: 11 }}>
+                  {m.unit} (CT{m.host_vmid}): {m.problem}
+                </div>
+              ))}
             </>
           )}
         </section>
@@ -522,7 +558,7 @@ export function InfraPanel() {
       {jobs.length > 0 && (
         <section style={{ marginTop: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div className="infra-h">INSTALL JOBS</div>
+            <div className="infra-h">MODEL JOBS</div>
             <div className="grow" />
             {jobs.some(jobFinished) && (
               <button className="btn" onClick={() => setJobs((js) => js.filter((j) => !jobFinished(j)))}>
@@ -545,9 +581,7 @@ export function InfraPanel() {
                       {t.error ? t.error : t.job ? jobLine(t.job) : 'not read yet'}
                       {state === 'done' && (
                         <div style={{ fontSize: 11, opacity: 0.7 }}>
-                          {t.job?.kind === 'promote'
-                            ? 'promoted: activate it again to switch :5001'
-                            : 'installed, disabled: activate it under Models'}
+                          {doneHint(t.job?.kind)}
                         </div>
                       )}
                     </td>

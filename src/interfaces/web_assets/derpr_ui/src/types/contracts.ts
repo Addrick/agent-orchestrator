@@ -500,6 +500,18 @@ export interface InfraModel {
   /** DP-534: which engine and CT serve it, once the tools read several CTs. */
   engine?: string
   host_vmid?: string
+  file?: string
+  size_bytes?: number
+  /** DP-538: why the unit cannot be activated (rows in `skipped`). */
+  problem?: string
+}
+
+/** DP-538: one inference CT. `as_of`: stopped, its models are the last ones read. */
+export interface InfraModelHost {
+  vmid: string
+  running: boolean
+  as_of?: string
+  error?: string
 }
 
 export type InfraPve = { status: 'ok'; uptime?: string; guests: InfraGuest[]; inventory_errors?: string[] } | InfraError
@@ -510,8 +522,9 @@ export type InfraModels =
       host_vmid?: string
       models: InfraModel[]
       note?: string
-      /** DP-534: model CTs that could not be read (stopped, etc). */
-      unavailable?: { host_vmid: string; reason: string }[]
+      hosts?: InfraModelHost[]
+      /** DP-538: units that could not start, with the reason in `problem`. */
+      skipped?: InfraModel[]
     }
   | InfraError
 
@@ -597,6 +610,9 @@ export interface InstallJob {
   contextsize?: number
   kv_precision?: string
   cache_mode?: string
+  vram_used_mib?: number
+  /** DP-538, a failed activation: restored | not_restored | none. */
+  previous?: string
   started?: string
   finished?: string
 }
