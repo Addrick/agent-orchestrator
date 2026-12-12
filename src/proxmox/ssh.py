@@ -150,6 +150,11 @@ class SSHRunner:
         )
 
 
+def derpr_host_runner() -> SSHRunner:
+    """The second node target: host ``derpr`` over ``PVE_NET_SSH_*`` (DP-465)."""
+    return SSHRunner(host=global_config.PVE_NET_SSH_HOST, key_path=global_config.PVE_NET_SSH_KEY)
+
+
 async def run_node_command(
     runner: SSHRunner,
     argv: Sequence[str],

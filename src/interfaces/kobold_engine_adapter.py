@@ -1640,7 +1640,8 @@ class KoboldEngineAdapter:
 
         @self.app.post("/api/v1/infra/lookup")
         async def infra_lookup(request: Request) -> Any:
-            """DP-536 INFRA panel lookup: hf_search / hf_files / install_status.
+            """DP-536 INFRA panel lookup: hf_search / hf_files / install_status,
+            and the LOGS panel's list_containers / container_logs (DP-540).
             A read with an argument, run on request. Operator-token gated like
             every POST (it reaches HuggingFace and the node); not audited."""
             try:
