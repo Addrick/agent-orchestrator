@@ -43,6 +43,7 @@ _WRAPPER = Path(__file__).resolve().parents[2] / "services" / "pve" / "derpr-pve
 SHA = "a" * 64
 SIZE = 24_000_000_000
 TIER = "/usr/local/sbin/derpr-model-tier"
+MODELS = "/usr/local/sbin/derpr-models"
 
 
 @pytest.fixture(scope="module")
@@ -90,13 +91,15 @@ class Recorder:
     async def run(self, argv: Sequence[str]) -> SSHResult:
         a = list(argv)
         self.calls.append(a)
-        if "list-unit-files" in a:
-            return SSHResult(
-                0,
-                "koboldcpp-fable.service  disabled  enabled\n"
-                "koboldcpp-archived.service  disabled  enabled",
-                "",
-            )
+        if a == [MODELS, "list"]:
+            def row(name: str, **extra: Any) -> Dict[str, Any]:
+                return {"name": name, "unit": f"koboldcpp-{name}.service", "engine": "koboldcpp",
+                        "host_vmid": "101", "state": "inactive", "file": f"{name}.gguf", **extra}
+            return SSHResult(0, json.dumps({
+                "status": "ok", "hosts": [{"vmid": "101", "running": True}],
+                "models": [row("fable")],
+                "skipped": [row("archived", problem="its model file is missing")],
+            }), "")
         # DP-340: the tier inventory. `fable` is hot, `archived` is cold, so
         # driving set_active_model over both exercises the straight swap AND
         # the promotion path — and therefore emits both argv families.
@@ -116,12 +119,6 @@ class Recorder:
                      "last_served": 0, "archived": True},
                 ],
             }), "")
-        if "show" in a and "--property=ExecStart" in a:
-            unit = next((x for x in a if x.endswith(".service")), "")
-            stem = unit[len("koboldcpp-"):-len(".service")] if unit else "fable"
-            return SSHResult(
-                0, "argv[]=/opt/koboldcpp/koboldcpp --model "
-                   f"/opt/koboldcpp/models/{stem}.gguf --port 5001 ;", "")
         if a[-2:] == ["ls", "/sys/class/drm"]:
             return SSHResult(0, "card1\ncard1-DP-1\nrenderD128", "")
         if len(a) >= 3 and a[-3] == "cat":
@@ -220,7 +217,8 @@ def test_the_dp332_shapes_are_covered(wrapper, emitted):
     """Named explicitly, because these are the three that were missing. A
     regression here is the exact outage that happened."""
     joined = [shlex.join(a) for a in emitted]
-    assert any("list-unit-files" in c for c in joined)
+    assert f"{MODELS} list" in joined
+    assert any(c.startswith(f"{MODELS} activate 101 koboldcpp-fable.service fable-") for c in joined)
     assert any("/sys/class/drm" in c and " ls " in f" {c} " for c in joined)
     assert any("mem_info_vram_total" in c for c in joined)
 
@@ -241,14 +239,13 @@ def test_a_cold_target_promotes_and_touches_nothing_else(emitted):
     """The safety property: promoting must not disable the running model.
 
     :5001 keeps serving until a *second* set_active_model swaps to the promoted
-    file, so a promotion that fails costs time and nothing else. A `disable`
-    emitted for the cold target's sake would break that.
+    file, so a promotion that fails costs time and nothing else.
     """
     joined = [shlex.join(a) for a in emitted]
     promote_at = next(i for i, c in enumerate(joined) if "tier promote" in c)
     after = joined[promote_at:]
-    assert not any("systemctl disable" in c for c in after), (
-        "set_active_model disabled a unit while promoting a cold model — "
+    assert not any(f"{MODELS} activate" in c for c in after), (
+        "set_active_model started a swap while promoting a cold model — "
         f":5001 would go dark for the length of the copy: {after}"
     )
 
@@ -301,10 +298,18 @@ def test_a_cold_target_promotes_and_touches_nothing_else(emitted):
     "pct exec 101 -- cat /sys/class/drm/card1/device/mem_info_vram_total /etc/shadow",
     # A directory listing that is not the DRM one.
     "pct exec 101 -- ls /root",
-    # DP-534: a .rad presence check only under /srv/models/rad, no traversal, no other suffix.
-    "pct exec 103 -- test -f /srv/models/rad/../../../etc/shadow.rad",
-    "pct exec 103 -- test -f /etc/radiance/x.rad",
-    "pct exec 103 -- test -f /srv/models/rad/x.yaml",
+    # DP-538: the per-unit probes and the enable/disable pair are gone from the
+    # key; the swap is one verb, for registry units only, and `run-activate` is
+    # systemd's entry point.
+    "pct exec 101 -- systemctl disable --now ssh.service",
+    "pct exec 101 -- systemctl enable --now koboldcpp-fable.service",
+    "pct exec 101 -- test -f /opt/koboldcpp/models/x.gguf",
+    "/usr/local/sbin/derpr-models run-activate 101 koboldcpp-fable.service job1",
+    "/usr/local/sbin/derpr-models activate 101 ssh.service job1",
+    "/usr/local/sbin/derpr-models activate 101 koboldcpp-fable.service",
+    "/usr/local/sbin/derpr-models activate 101 koboldcpp-fable.service JOB",
+    "/usr/local/sbin/derpr-models activate ct101 koboldcpp-fable.service job1",
+    "/usr/local/sbin/derpr-models list extra",
     # DP-465 egress verb: unknown boxes, IP literals, extra args, other verbs,
     # the DP-456 shape, and egress-ctl's systemd-only `filter`.
     "/usr/local/sbin/derpr-egress allow example.com 30",
@@ -378,6 +383,12 @@ def test_the_dp465_egress_shapes_are_covered(emitted):
             assert ["/usr/local/sbin/derpr-egress", box, verb] in emitted, (box, verb)
 
 
-def test_the_dp534_radiance_presence_check_is_admitted(wrapper):
-    assert _verdict(wrapper, ["pct", "exec", "103", "--", "test", "-f",
-                              "/srv/models/rad/qwen3.8-27b-iq5r-v4.rad"]) == "ALLOW"
+def test_every_registry_engine_can_be_activated_through_the_wrapper(wrapper):
+    """The wrapper spells out the unit families; `engines.json` is where a new
+    engine is added. One in the registry but not the wrapper could be listed
+    and never activated, and only in production."""
+    registry = json.loads((_WRAPPER.parent / "engines.json").read_text(encoding="utf-8"))
+    for engine in registry["engines"]:
+        for unit in (f"{engine['unit_prefix']}.service", f"{engine['unit_prefix']}-Some.name_1.service"):
+            argv = [MODELS, "activate", engine["vmid"], unit, "job1"]
+            assert _verdict(wrapper, argv) == "ALLOW", argv

@@ -779,11 +779,10 @@ VOICE_VAD_SILENCE_MS = int(os.environ.get("VOICE_VAD_SILENCE_MS", "700"))
 #   the pve side with a forced-command authorized_keys entry (fast-follow).
 # PVE_SSH_TIMEOUT — seconds before an SSH op is abandoned (ConnectTimeout + hard
 #   asyncio wait). Keeps a hung node from stalling the tool loop.
-# PVE_MODEL_HOST_VMID — the container ids whose systemd model units bind :5001,
-#   comma-separated (DP-534; was one id, CT101). list_models/gpu_status/
-#   set_active_model run `pct exec <vmid> -- ...` against each one that is
-#   running: CT101 koboldcpp units, CT102 Strata (no per-model units, but a
-#   running CT102 holds the GPU), CT103 radiance-<name>.service units.
+# PVE_MODEL_HOST_VMID — the inference container ids, comma-separated (DP-534).
+#   Only gpu_status uses it, to read the card through whichever one is running.
+#   Which container runs which engine, for list_models and set_active_model, is
+#   the node's own registry: services/pve/engines.json (DP-538).
 #
 # ⚠️ There is deliberately NO unit map here (DP-332). There used to be —
 # PVE_MODEL_UNITS, a JSON friendly-name → systemd-unit object — and it was config
@@ -796,8 +795,7 @@ VOICE_VAD_SILENCE_MS = int(os.environ.get("VOICE_VAD_SILENCE_MS", "700"))
 # The second one is how the map was found stale (DP-329): the unit actually
 # serving :5001 was unmapped, so list_models called every model inactive and no
 # swap could ever succeed. Nothing errored. The units are now enumerated per call
-# from `systemctl list-unit-files` on PVE_MODEL_HOST_VMID — see
-# `ProxmoxToolHandler._discover_units`. Do not reintroduce a map, not even as an
+# by the node (`derpr-models list`). Do not reintroduce a map, not even as an
 # optional override: an override that is empty in production is a filter nobody
 # tests, and it re-creates direction two.
 PVE_TOOLS_ENABLED = os.environ.get("PVE_TOOLS_ENABLED", "False").lower() in ("true", "1", "yes", "on")
