@@ -787,14 +787,17 @@ def test_hypr_enabled_tools_are_all_real_tools_of_its_bindings():
     Both binding's toolsets, exactly — not a subset. hypr is the only persona
     holding either, so a tool added to one of those modules and not listed here
     is a tool nothing can reach, and one listed here but deleted from the module
-    is a silently dead name in the allow list.
+    is a silently dead name in the allow list. The portal's LOGS panel reads
+    (DP-540) are the exception: the panel reaches them, no persona does.
     """
     from src.tools.tool_defs.huggingface import HUGGINGFACE_TOOLS
     from src.tools.tool_defs.proxmox import PROXMOX_TOOLS
 
     hypr = _hypr_entry()
     real = {t["function"]["name"] for t in PROXMOX_TOOLS + HUGGINGFACE_TOOLS}
-    assert set(hypr["enabled_tools"]) == real
+    panel_only = {"list_containers", "container_logs"}
+    assert panel_only <= real
+    assert set(hypr["enabled_tools"]) == real - panel_only
 
 
 def test_hypr_holds_no_binding_beyond_the_box_it_operates():
