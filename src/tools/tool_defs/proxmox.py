@@ -11,7 +11,8 @@ Results originate from infra we control (not attacker text) →
 whatever the container printed, customer mail and web requests included. That tool
 and ``list_containers`` serve the portal's LOGS panel; no persona ships with them.
 ``locality: "network"`` (SSH to the node);
-``sensitivity: "internal"``.
+``sensitivity: "internal"``, except ``container_logs``, which is ``"pii"`` for the
+same reason: it keeps ToolPolicy Rule 3 armed if a persona is ever given it.
 
 ⚠️ **Every WRITE tool here is ``exfil_capable: False`` (DP-265).** Read the
 reasoning before adding one that is not. The claim these tools make is narrow and
@@ -42,12 +43,12 @@ from typing import Any, Dict, List
 
 
 def _caps(*, irreversible: bool = False, exfil_capable: bool = True,
-          untrusted: bool = False) -> Dict[str, Any]:
+          untrusted: bool = False, sensitivity: str = "internal") -> Dict[str, Any]:
     caps: Dict[str, Any] = {
         "produces_untrusted": untrusted,
         "irreversible": irreversible,
         "locality": "network",
-        "sensitivity": "internal",
+        "sensitivity": sensitivity,
     }
     if not exfil_capable:
         caps["exfil_capable"] = False
@@ -287,7 +288,7 @@ PROXMOX_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "is_write": False,
         "service_binding": "proxmox",
-        "capabilities": _caps(untrusted=True),
+        "capabilities": _caps(untrusted=True, sensitivity="pii"),
         "function": {
             "name": "container_logs",
             "description": (

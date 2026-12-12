@@ -612,24 +612,32 @@ export async function runInfraAction(action: InfraAction): Promise<InfraActionRe
 }
 
 /** DP-536: a read with an argument (hf_search, container_logs, …).
- *  A POST because it reaches HuggingFace or the node, so it needs the token. */
-export async function runInfraLookup<T>(lookup: InfraLookup): Promise<T> {
-  const r = await fetch(`${BASE}/api/v1/infra/lookup`, {
-    method: 'POST',
-    headers: withAuth({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(lookup),
-  })
-  let body: unknown = null
+ *  A POST because it reaches HuggingFace or the node, so it needs the token.
+ *  A caller that polls passes `timeoutMs` (see POLL_TIMEOUT_MS for why). */
+export async function runInfraLookup<T>(lookup: InfraLookup, timeoutMs?: number): Promise<T> {
+  const d = timeoutMs ? withDeadline(undefined, timeoutMs) : null
   try {
-    body = await r.json()
-  } catch {
-    /* non-JSON error body */
+    const r = await fetch(`${BASE}/api/v1/infra/lookup`, {
+      method: 'POST',
+      headers: withAuth({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(lookup),
+      signal: d?.signal,
+    })
+    let body: unknown = null
+    try {
+      body = await r.json()
+    } catch (e) {
+      if (d?.signal.aborted) throw e
+      /* non-JSON error body */
+    }
+    if (!r.ok) {
+      const msg = (body as { error?: string } | null)?.error ?? `HTTP ${r.status}`
+      throw new Error(`${lookup.lookup} failed: ${msg}`)
+    }
+    return body as T
+  } finally {
+    d?.done()
   }
-  if (!r.ok) {
-    const msg = (body as { error?: string } | null)?.error ?? `HTTP ${r.status}`
-    throw new Error(`${lookup.lookup} failed: ${msg}`)
-  }
-  return body as T
 }
 
 // ---- backend perf (statusline) ---------------------------------------

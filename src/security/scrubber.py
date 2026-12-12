@@ -46,6 +46,14 @@ PATTERN_REDACTIONS: Tuple[Pattern[str], ...] = (
 _PATTERN_LABEL = "[REDACTED:pattern]"
 
 
+def redact_patterns(text: str) -> str:
+    """The pattern fallback alone, at any length. For callers whose long strings
+    are text, not blobs (``scrub`` skips this past ``MAX_PATTERN_SCAN_LEN``)."""
+    for pattern in PATTERN_REDACTIONS:
+        text = pattern.sub(_PATTERN_LABEL, text)
+    return text
+
+
 class SecretScrubber:
     """Redacts registered secret values and common secret shapes from data."""
 
@@ -100,8 +108,7 @@ class SecretScrubber:
         # Pattern fallback for unregistered secret shapes. Skipped on very long
         # strings (e.g. cached base64 image data) — see MAX_PATTERN_SCAN_LEN.
         if len(text) <= MAX_PATTERN_SCAN_LEN:
-            for pattern in PATTERN_REDACTIONS:
-                text = pattern.sub(_PATTERN_LABEL, text)
+            text = redact_patterns(text)
         return text
 
 
@@ -126,6 +133,7 @@ __all__: List[str] = [
     "SecretScrubber",
     "get_scrubber",
     "reset_scrubber",
+    "redact_patterns",
     "MIN_SECRET_LEN",
     "MAX_PATTERN_SCAN_LEN",
     "PATTERN_REDACTIONS",

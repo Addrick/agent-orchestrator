@@ -13,6 +13,9 @@ from src.proxmox.artifacts import NET_SERVICES_DIR
 from src.proxmox.container_logs import DOCKER_LOGS, ContainerLogsHandler
 from src.proxmox.ssh import SSHResult
 from src.security.scrubber import get_scrubber, reset_scrubber
+from src.tool_policy import ToolPolicy
+from src.tools.tool_defs.huggingface import HUGGINGFACE_TOOLS
+from src.tools.tool_defs.proxmox import PROXMOX_TOOLS
 
 _BASH = shutil.which("bash")
 
@@ -75,6 +78,29 @@ async def test_secrets_are_redacted_even_in_a_log_past_the_pattern_scan_limit():
     assert res["lines"][0]["text"] == "pw [REDACTED:SOME_KEY] key [REDACTED:pattern]"
 
 
+async def test_key_shapes_are_redacted_in_one_line_past_the_pattern_scan_limit():
+    res = await _handler(Runner(
+        f"2026-12-12T09:18:21Z {'x ' * 60_000}sk-{'a' * 30} end"))._container_logs("chatbot")
+    assert res["lines"][0]["text"].endswith("x [REDACTED:pattern] end")
+
+
+async def test_a_long_lines_pieces_are_joined_before_the_scrub():
+    """Docker stamps every 16 KiB piece of a line, here in the middle of a secret
+    and then in the middle of a character."""
+    get_scrubber().register("hunter2-hunter2", "SOME_KEY")
+    stamp = "2026-12-12T09:18:21.642482406Z "
+    head = "x" * 16380 + "hunter2-hunter2"
+    data = (head + "y" * (32767 - len(head)) + "\u00e9" + "z" * 50).encode("utf-8")
+    pieces = [data[i:i + 16384] for i in range(0, len(data), 16384)]
+    assert len(pieces) == 3
+    stdout = b"".join(stamp.encode() + p for p in pieces).decode("utf-8", "replace")
+    res = await _handler(Runner(stdout))._container_logs("chatbot")
+    (only,) = res["lines"]
+    assert only["ts"] == stamp.strip()
+    assert only["text"].startswith("x" * 16380 + "[REDACTED:SOME_KEY]y")
+    assert "2026-" not in only["text"]
+
+
 @pytest.mark.parametrize("name,lines", [
     ("--details", 10), ("a b", 10), ("../x", 10), ("", 10),
     ("chatbot", 0), ("chatbot", 5001), ("chatbot", "all"),
@@ -91,6 +117,22 @@ async def test_a_docker_failure_carries_dockers_message():
     res = await _handler(runner)._container_logs("nope")
     assert res["status"] == "error"
     assert "No such container: nope" in res["message"]
+
+
+async def test_a_failure_does_not_show_the_tail_of_a_cut_secret():
+    get_scrubber().register("hunter2-hunter2", "SOME_KEY")
+    res = await _handler(Runner("log hunter2-hunter2" + "x" * 493, returncode=1))._container_logs("chatbot")
+    assert "hunter2" not in res["message"]
+
+
+def test_logs_beside_another_bindings_network_tools_trip_the_pii_rule():
+    """Logs hold customer mail, so `set tools all` on hypr must quarantine it."""
+    tools = PROXMOX_TOOLS + HUGGINGFACE_TOOLS
+    names = [t["function"]["name"] for t in tools]
+    errors = ToolPolicy.from_legacy_list(names, tools).validate_composition(tools)
+    assert len(errors) == 1 and "pii:read" in errors[0]
+    without = [t for t in tools if t["function"]["name"] != "container_logs"]
+    assert ToolPolicy.from_legacy_list(names, without).validate_composition(without) == []
 
 
 @pytest.mark.skipif(_BASH is None, reason="needs bash to run the verb")

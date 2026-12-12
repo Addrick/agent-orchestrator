@@ -184,10 +184,10 @@ If Proxmox access is disabled (`PVE_TOOLS_ENABLED` unset, or no host key mounted
 **LOGS panel (DP-540):** the nav rail's **LOGS** dock shows the docker containers on the production docker host (CT100) and their logs, so you don't need SSH to read one. It is read-only: nothing here starts, stops or enters a container.
 
 - **Containers**: every container, running or not, by name, with docker's own status under it (`Up 9 days (healthy)`). A green dot means running; hover for the image. The list is read when you open the panel and when you press **Refresh list**.
-- **Log**: pick a container to read its newest lines (**last** 200 to 5000, default 500), with docker's timestamps shown in your browser's time zone. With **follow** on, the log is read again every 5 seconds, except while the browser tab is hidden. The view stays on the newest line unless you scroll up. One read returns at most about 1 MB, so very long lines can mean fewer lines than you asked for.
+- **Log**: pick a container to read its newest lines (**last** 200 to 5000, default 500), with docker's timestamps shown in your browser's time zone. With **follow** on, the log is read again every 5 seconds, except while the browser tab is hidden. The view stays on the newest line unless you scroll up; then the lines you are reading stay put until they drop out of the last N. One read returns at most about 1 MB, so very long lines can mean fewer lines than you asked for.
 - **Filter**: text in the filter box keeps only the lines that contain it, and `!text` hides them instead (`!proxmox ssh` quiets derpr's own log). Case is ignored. It searches only the lines already read.
 
-Reading logs needs the operator token, unlike most portal reads, because logs hold customer mail, prompts and web requests. Secrets derpr knows, and text shaped like an API key or bearer token, are replaced with `[REDACTED:…]`; a secret only another container knows is not recognised and shows as printed. Logs go back only as far as docker keeps them (4 files of 25 MB per container) and are deleted when a container is recreated; older ones are in the [archive](../services/archive/README.md). The panel needs `PVE_TOOLS_ENABLED`, the second node key (`PVE_NET_SSH_KEY`) and `derpr-docker-logs` on host `derpr` (`services/sandbox-net/README.md`); without them it shows the error.
+Reading logs needs the operator token, unlike most portal reads, because logs hold customer mail, prompts and web requests. The API keys in derpr's credential vault (OpenAI, Anthropic, Google, Zammad, NCBI), and text shaped like an `sk-…` key, a Zammad `Token token=…` header or a bearer token, are replaced with `[REDACTED:…]`. Any other secret shows as printed: one only another container knows, and derpr's own Discord token, operator token and opencode passwords. Logs go back only as far as docker keeps them (4 files of 25 MB per container) and are deleted when a container is recreated; older ones are in the [archive](../services/archive/README.md). The panel needs `PVE_TOOLS_ENABLED`, the second node key (`PVE_NET_SSH_KEY`) and `derpr-docker-logs` on host `derpr` (`services/sandbox-net/README.md`); without them it shows the error.
 
 **Slash dev-commands:** a portal message starting with `/` is routed to the dev-command endpoint instead of the LLM — e.g. `/set temperature 0.8` or `/what models` runs the same command surface Discord uses, and the response renders as a dismissible inline row (mutating commands also refresh the Inspector). The composer hints this live (`leading / = dev-command`); there is currently no escape for sending a literal chat message that starts with `/` (the draft is trimmed before the check).
 
@@ -2049,7 +2049,9 @@ returns a clear "disabled" error instead of attempting SSH.
 
 Two more reads sit behind this binding for the portal's LOGS panel only, and no
 persona is given them: `list_containers` and `container_logs` (DP-540). A log can
-hold anything a customer or website sent, so `container_logs` counts as untrusted.
+hold anything a customer or website sent, so `container_logs` counts as untrusted
+and as customer data: giving it to a persona that also holds network tools outside
+this binding (as `hypr` does) quarantines that persona.
 
 There is deliberately **no model list to configure**. There used to be — a
 `PVE_MODEL_UNITS` map of friendly name → systemd unit — and it was config

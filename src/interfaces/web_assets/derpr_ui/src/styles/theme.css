@@ -760,6 +760,7 @@ body.persona-blocked .secbanner { display: block; }
 .logs-main { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .logs-bar { display: flex; align-items: center; gap: 8px; }
 .logs-pane {
+  position: relative; /* LogsPanel reads row offsets from it */
   flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel-2); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--ink-2);
 }
