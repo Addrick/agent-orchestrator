@@ -3,8 +3,8 @@
 Each box (codr-vm, stagr-vm) has two switches, both off by default:
 
 - **LAN**: the box's firewall group on host `derpr`, flipped by `agent-net`
-  over the *second* node key (``PVE_NET_SSH_*``), whose wrapper admits nothing
-  else. Off cuts the box's open LAN flows.
+  over the *second* node key (``PVE_NET_SSH_*``), whose wrapper admits only
+  that and the container-log reads (DP-540). Off cuts the box's open LAN flows.
 - **WAN**: the box's own tinyproxy instance in CT110, started and stopped by
   `derpr-egress` over the first node key. Stopping it cuts every tunnel and
   forgets the hosts approved for it.
@@ -25,7 +25,7 @@ import re
 import weakref
 from typing import Any, Dict, List, Optional
 
-from src.proxmox.ssh import SSHRunner, run_node_command
+from src.proxmox.ssh import SSHRunner, derpr_host_runner, run_node_command
 
 EGRESS_VERB = "/usr/local/sbin/derpr-egress"
 AGENT_NET = "/usr/local/sbin/agent-net"
@@ -83,10 +83,7 @@ class SandboxNet:
         return self._pve or SSHRunner()
 
     def _net_runner(self) -> SSHRunner:
-        if self._net is None:
-            from config import global_config
-            return SSHRunner(host=global_config.PVE_NET_SSH_HOST, key_path=global_config.PVE_NET_SSH_KEY)
-        return self._net
+        return self._net or derpr_host_runner()
 
     async def _egress(self, box: str, *args: str) -> Dict[str, Any]:
         return await run_node_command(self._pve_runner(), [EGRESS_VERB, box, *args], exit_label="derpr-egress")

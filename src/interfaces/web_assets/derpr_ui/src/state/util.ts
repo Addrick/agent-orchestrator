@@ -59,11 +59,15 @@ export function fmtWhen(iso: string | null | undefined, now: Date = new Date()):
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+// Shared: building a formatter per call cost ~0.1 ms, half a second for the
+// LOGS panel's 5000 rows on every keystroke in its filter.
+const FULL_TIME = new Intl.DateTimeFormat([], { dateStyle: 'full', timeStyle: 'medium' })
+
 /** DP-526: the full saved time, for a hover title. */
 export function fmtWhenFull(iso: string | null | undefined): string {
   if (!iso) return ''
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? '' : d.toLocaleString([], { dateStyle: 'full', timeStyle: 'medium' })
+  return isNaN(d.getTime()) ? '' : FULL_TIME.format(d)
 }
 
 /** Cheap client-side estimate — DEMO/budget-only. Production token counts must

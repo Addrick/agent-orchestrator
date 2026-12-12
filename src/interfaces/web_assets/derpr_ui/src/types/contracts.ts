@@ -562,6 +562,25 @@ export type InfraLookup =
   | { lookup: 'hf_search'; query: string; limit?: number }
   | { lookup: 'hf_files'; repo: string }
   | { lookup: 'install_status'; job_id: string }
+  | { lookup: 'list_containers' }
+  | { lookup: 'container_logs'; container: string; lines?: number }
+
+// DP-540 LOGS panel.
+export interface ContainerInfo {
+  name: string
+  /** docker's state: `running`, `exited`, … */
+  state: string
+  /** docker's own words, e.g. `Up 9 days (healthy)` */
+  status: string
+  image: string
+}
+export type ContainerList = { status: 'ok'; containers: ContainerInfo[] } | InfraError
+export interface LogLine {
+  /** docker's UTC timestamp */
+  ts: string | null
+  text: string
+}
+export type ContainerLogs = { status: 'ok'; container: string; lines: LogLine[] } | InfraError
 
 export interface HfRepo {
   repo: string

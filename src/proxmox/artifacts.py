@@ -46,6 +46,7 @@ SERVICES_DIR = Path(__file__).resolve().parents[2] / "services" / "pve"
 NET_NODE_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("derpr-net-wrapper", "/usr/local/bin/derpr-net-wrapper"),
     ("agent-net", "/usr/local/sbin/agent-net"),
+    ("derpr-docker-logs", "/usr/local/sbin/derpr-docker-logs"),
 )
 NET_SERVICES_DIR = SERVICES_DIR.parent / "sandbox-net"
 
