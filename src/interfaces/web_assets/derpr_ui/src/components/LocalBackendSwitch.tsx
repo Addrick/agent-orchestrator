@@ -147,7 +147,7 @@ function LocalBackendModal({
               <input
                 autoFocus
                 value={url}
-                placeholder="http://10.0.0.72:5001"
+                placeholder="http://localhost:5001"
                 onChange={(e) => setUrl(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !busy) apply()

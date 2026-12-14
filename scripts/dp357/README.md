@@ -26,6 +26,10 @@ costs a re-run, and `(model_id, fixture_id, repeat)` acts as the checkpoint.
 
 ## Fixtures
 
+`fixtures.json` and every `bodies*.json` hold real session text, so they are gitignored
+(DP-328). The operator's copies are in the private notes repo,
+`project/eval_results/private-fixtures/dp357/`.
+
 Ten cases: eight negative (every known-bad example from the census and DP-336) and two
 positive controls. Nine are chunks that were **actually fed to the extractor in production**,
 pulled live from the `claudecode` bank; `dark_roast` is verbatim LongMemEval haystack
@@ -51,7 +55,7 @@ failure, not a proxy for it.
 ## Reproducing
 
 ```bash
-python build_fixtures.py                       # needs the bank at 10.0.0.70:8888
+python build_fixtures.py                       # needs the bank at CT100_IP:8888
 scp overrides.json fixtures.json build_bodies.py ct100:/tmp/
 ssh ct100 "docker cp /tmp/fixtures.json hindsight-memory:/tmp/ && \
            docker cp /tmp/overrides.json hindsight-memory:/tmp/ && \

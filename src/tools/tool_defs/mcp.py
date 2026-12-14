@@ -60,7 +60,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                         "type": "string",
                         "description": (
                             "Streamable-HTTP endpoint of the MCP server, e.g. "
-                            "\"http://10.0.0.5:8000/mcp\"."
+                            "\"http://192.0.2.5:8000/mcp\"."
                         ),
                     },
                 },

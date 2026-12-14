@@ -22,7 +22,7 @@ async def _noop_wake(record, event):
 
 @pytest.fixture
 def bridge_url(monkeypatch):
-    url = "http://10.0.0.70:5003/mcp"
+    url = "http://192.0.2.70:5003/mcp"
     monkeypatch.setattr(global_config, "MCP_BRIDGE_PUBLIC_URL", url)
     monkeypatch.setattr(global_config, "MCP_BRIDGE_PATH", "/mcp")
     return url
@@ -81,16 +81,16 @@ def test_capable_sandbox_allows_the_bridge_host(monkeypatch, bridge_url):
 
     settings = Dispatcher._sandbox_settings(capable=True)
 
-    assert settings["sandbox"]["network"]["allowedDomains"] == ["github.com", "10.0.0.70"]
+    assert settings["sandbox"]["network"]["allowedDomains"] == ["github.com", "192.0.2.70"]
 
 
 def test_capable_sandbox_does_not_duplicate_an_existing_host(monkeypatch, bridge_url):
     monkeypatch.setattr(global_config, "CC_SANDBOX", True)
-    monkeypatch.setattr(global_config, "CC_SANDBOX_ALLOWED_DOMAINS", ["10.0.0.70"])
+    monkeypatch.setattr(global_config, "CC_SANDBOX_ALLOWED_DOMAINS", ["192.0.2.70"])
 
     settings = Dispatcher._sandbox_settings(capable=True)
 
-    assert settings["sandbox"]["network"]["allowedDomains"] == ["10.0.0.70"]
+    assert settings["sandbox"]["network"]["allowedDomains"] == ["192.0.2.70"]
 
 
 @pytest.mark.asyncio
@@ -121,7 +121,7 @@ def test_revoke_is_a_noop_without_a_store():
 # -- helper ------------------------------------------------------------------
 
 @pytest.mark.parametrize("url,expected", [
-    ("http://10.0.0.70:5003/mcp", "10.0.0.70"),
+    ("http://192.0.2.70:5003/mcp", "192.0.2.70"),
     ("https://derpr.example.com/mcp", "derpr.example.com"),
     ("", ""),
     ("not-a-url", ""),

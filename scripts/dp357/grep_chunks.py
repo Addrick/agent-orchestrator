@@ -1,10 +1,11 @@
 """DP-357: dump/search chunks of specific claudecode-bank documents by substring."""
+import os
 import argparse
 import json
 import urllib.parse
 import urllib.request
 
-BASE = "http://10.0.0.70:8888/v1/default/banks/claudecode"
+BASE = os.environ.get("HINDSIGHT_URL", "http://localhost:8888") + "/v1/default/banks/claudecode"
 
 
 def chunks_for(document_id):

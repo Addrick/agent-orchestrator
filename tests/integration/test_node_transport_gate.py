@@ -198,8 +198,8 @@ def test_the_cap_is_keyed_by_loop_not_a_module_global():
 async def test_each_host_has_its_own_cap():
     """Each sshd has its own MaxStartups (DP-465 added host derpr), so a call
     to one host must not spend another's slots."""
-    assert inflight_semaphore("10.0.0.71") is inflight_semaphore("10.0.0.71")
-    assert inflight_semaphore("10.0.0.71") is not inflight_semaphore("10.0.0.74")
+    assert inflight_semaphore("192.0.2.71") is inflight_semaphore("192.0.2.71")
+    assert inflight_semaphore("192.0.2.71") is not inflight_semaphore("192.0.2.74")
 
 
 # -- no third door -----------------------------------------------------------

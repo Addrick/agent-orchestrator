@@ -199,6 +199,10 @@ async def test_registered_and_callable_through_the_tool_manager(turn):
 
 def test_shipped_agents_json_has_a_default_target_that_resolves():
     config = json.loads(global_config.DEFAULT_AGENTS_FILE.read_text(encoding="utf-8"))
+    # The id ships unset (DP-328); an instance fills in its own copy.
+    key = config["notify"]["targets"]["default"]["recipient"]
+    assert config["recipients"][key]["discord_user_id"] is None
+    config["recipients"][key]["discord_user_id"] = "100000000000000003"
     integration, _, _, _ = _wired(config)
     channel, recipient = integration._target("any-persona")
     assert channel == "discord_dm" and recipient.isdigit()

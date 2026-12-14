@@ -307,7 +307,7 @@ class TestDependencyInjection:
                 }
             },
             "recipients": {
-                "adrich": {"discord_user_id": "321783731146850305"},
+                "adrich": {"discord_user_id": "100000000000000003"},
             },
         }
         config_path = tmp_path / "agents.json"
@@ -324,7 +324,7 @@ class TestDependencyInjection:
         instance = mgr._running["configurable"].instance
         assert instance.agent_config is not None
         assert instance.agent_config["notification_defaults"]["recipient"] == "adrich"
-        assert instance.agent_config["_recipients"]["adrich"]["discord_user_id"] == "321783731146850305"
+        assert instance.agent_config["_recipients"]["adrich"]["discord_user_id"] == "100000000000000003"
 
         await mgr.stop_agent("configurable")
 

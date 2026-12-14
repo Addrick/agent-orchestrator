@@ -16,12 +16,13 @@ Each fixture carries a hand-drafted label:
 Run with the bank reachable; writes fixtures.json next to this file.
 """
 
+import os
 import json
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BASE = "http://10.0.0.70:8888/v1/default/banks/claudecode"
+BASE = os.environ.get("HINDSIGHT_URL", "http://localhost:8888") + "/v1/default/banks/claudecode"
 HERE = Path(__file__).parent
 OUT = HERE / "fixtures.json"
 

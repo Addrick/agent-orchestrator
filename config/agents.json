@@ -10,7 +10,6 @@
             "min_segment_size": 2,
             "batch_size": 200,
             "allowed_channels": [
-                {"channel": "arbitr", "server_id": "347812763093172225"},
                 {"channel": "web_interface", "server_id": null}
             ],
             "description": "Segments conversations by topic, extracts facts, and stores embedded summaries for long-term memory retrieval."
@@ -60,7 +59,7 @@
             "persona": "codr",
             "schedule": {"interval": 10},
             "auto_start": false,
-            "notification_target": {"channel": "discord_channel", "recipient": "1562589289332609075"},
+            "notification_target": {"channel": "discord_channel", "recipient": null},
             "max_attempts": 3,
             "max_turn_seconds": 604800,
             "min_turn_seconds": 14400,
@@ -68,7 +67,7 @@
             "check_timeout_seconds": 600,
             "notify_per_hour": 20,
             "start_tasks": true,
-            "pool_url": "http://10.0.0.70:5001/v1",
+            "pool_url": "http://localhost:5001/v1",
             "pool_context": 262144,
             "description": "DP-449: lets the opencode persona codr work through config/codr_tasks on its own: starts each attempt, runs the hidden check, relays notify_adam calls, and stops loops (nudge once, then abort)."
         },
@@ -91,16 +90,16 @@
     },
     "recipients": {
         "adrich": {
-            "discord_user_id": "321783731146850305",
+            "discord_user_id": null,
             "discord_username": "adrich",
             "email": null
         },
         "client-tix": {
-            "discord_channel_id": "1498777752197796003",
+            "discord_channel_id": null,
             "email": null
         },
         "debug": {
-            "discord_channel_id": "1222358674127982622",
+            "discord_channel_id": null,
             "email": null
         }
     },

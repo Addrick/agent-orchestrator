@@ -27,11 +27,9 @@ from src.clients.notification import (
     ZammadNotifier,
 )
 
-# Target Discord user for real alerts — the repo owner (adrich)
-DISCORD_TEST_USER_ID = "321783731146850305"
-
-# Debug channel for live test messages (avoids DM spam during testing)
-DISCORD_TEST_CHANNEL_ID = "1222358674127982622"
+# Discord user and debug channel that receive the live test messages (.env.test).
+DISCORD_TEST_USER_ID = os.environ.get("DISCORD_TEST_USER_ID", "")
+DISCORD_TEST_CHANNEL_ID = os.environ.get("DISCORD_TEST_CHANNEL_ID", "")
 
 # Timeout for the Discord client to connect and become ready
 DISCORD_READY_TIMEOUT = 30
@@ -160,6 +158,8 @@ def discord_holder():
     token = os.environ.get("DISCORD_API_KEY")
     if not token:
         pytest.skip("DISCORD_API_KEY not set")
+    if not (DISCORD_TEST_USER_ID and DISCORD_TEST_CHANNEL_ID):
+        pytest.skip("DISCORD_TEST_USER_ID / DISCORD_TEST_CHANNEL_ID not set")
 
     holder = _DiscordClientHolder(token)
     holder.start()

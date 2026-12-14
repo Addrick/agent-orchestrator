@@ -250,6 +250,10 @@ async def test_startup_cycle_reports_to_startup_targets():
 def test_agents_json_routes_startup_report_to_debug_channel():
     """The shipped config: boot report -> debug channel, daily -> operator DM."""
     config = json.loads((CONFIG_DIR / "agents.json").read_text())
+    # The template ships the keys with no ids (DP-328); an instance fills them in.
+    assert config["recipients"]["debug"]["discord_channel_id"] is None
+    config["recipients"]["debug"]["discord_channel_id"] = "100000000000000005"
+    config["recipients"]["adrich"]["discord_user_id"] = "100000000000000003"
     agent, *_ = _make_agent(agent_config={
         **config["agents"]["managr"], "_recipients": config["recipients"]})
 
@@ -257,10 +261,10 @@ def test_agents_json_routes_startup_report_to_debug_channel():
         return [(t["channel"], agent._resolve_recipient(t["channel"], t["recipient"]))
                 for t in agent._digest_targets()]
 
-    assert resolved() == [("discord_channel", "1222358674127982622")]
+    assert resolved() == [("discord_channel", "100000000000000005")]
     agent.deploy_count = 1
     assert resolved() == [
-        ("discord_dm", config["recipients"]["adrich"]["discord_user_id"])]
+        ("discord_dm", "100000000000000003")]
 
 
 def test_format_ticket_line_is_defensive():

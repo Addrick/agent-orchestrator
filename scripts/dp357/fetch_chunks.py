@@ -4,13 +4,14 @@ Searches the bank for each fixture's signature phrase, then downloads the full
 chunk text of the documents behind the hits. Writes one JSON per fixture id to
 --out so the chunks can be hand-picked and labelled.
 """
+import os
 import argparse
 import json
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BASE = "http://10.0.0.70:8888/v1/default/banks/claudecode"
+BASE = os.environ.get("HINDSIGHT_URL", "http://localhost:8888") + "/v1/default/banks/claudecode"
 
 # fixture id -> recall query used to find the document that carries it
 QUERIES = {

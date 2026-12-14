@@ -227,5 +227,5 @@ class TestReminderAgentRecipientResolution:
         assert recipient == "12345"
 
     def test_resolves_direct_id(self, reminder_agent):
-        recipient = reminder_agent._resolve_recipient("discord_channel", "1498777752197796003", 101)
-        assert recipient == "1498777752197796003"
+        recipient = reminder_agent._resolve_recipient("discord_channel", "100000000000000004", 101)
+        assert recipient == "100000000000000004"
