@@ -1,7 +1,7 @@
 # `services/radiance` — CT103's Radiance, the parts kept in the repo (DP-533)
 
 Radiance (`stilldeadcode/radiance`, a C++/HIP inference server shipped as a Docker image) serves
-Qwen3.8-27B on the R9700 from CT103 (`10.0.0.78:5001`). It has been the R9700 default since
+Qwen3.8-27B on the R9700 from CT103 (`CT103_IP:5001`). It has been the R9700 default since
 2026-12-04. The image, the `.rad` models (`/srv/models/rad` on the node, mounted read-only into
 CT103) and the YAML configs live outside the repo; this directory holds what derpr defines.
 

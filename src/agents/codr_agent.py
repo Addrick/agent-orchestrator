@@ -114,7 +114,7 @@ DEFAULTS: Dict[str, Any] = {
     "check_timeout_seconds": 600,
     "notify_per_hour": 20,
     "start_tasks": True,
-    "pool_url": "http://10.0.0.70:5001/v1",
+    "pool_url": "http://localhost:5001/v1",
     "pool_context": 262144,
 }
 

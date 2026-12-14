@@ -156,7 +156,7 @@ Continue works **only with `model local` served by KoboldCPP**, on messages **wi
 
 **Backend statusline (DP-311):** a thin row under the top bar reports what the local model backend is doing, polled from `GET /api/extra/perf` (1s while a generation is in flight, 5s idle). The adapter reads KoboldCPP's own `/api/extra/perf`; on a Strata backend, which has no such route, it translates Strata's `/metrics` into the same fields (DP-417), so the line reads the same on either server. It shows, left to right: **state** — `idle`, or `generating · <elapsed>` with a pulsing marker, plus `queue N` when requests are waiting; **ingest** — prompt tokens the last completed generation ingested, with its prefill time and rate; **gen** — tokens produced, decode rate, and `total` (prefill + decode) wall time for that generation; **stop** — why the last generation ended (`EOS`, `stop sequence`, `out of tokens`, `aborted`) and how long ago, with the exact clock time on hover; and, right-aligned, completed generation count and backend uptime.
 
-**Switching the local server (DP-438):** the leftmost chip, `⇄ <name>`, names the server `model local` is talking to — a preset's label, or `host:port`. Click it to switch: type any URL (or pick a preset to fill it in) and press **apply**. The switch takes effect for the next local request: a request already streaming finishes on the old server, and a reply mid-way through tool calls sends its next step to the new one. An applied switch is **temporary** — the chip says `unsaved` and the engine returns to `LOCAL_LLM_URL` when it restarts. **save** keeps it across restarts; **reset** drops both and goes back to `LOCAL_LLM_URL`. All three need the operator token. A preset can also carry its box's `kcpp-progress` sidecar, so the live ingestion bar follows the switch; a typed-in URL has none and falls back to Strata's `/metrics` (KoboldCPP shows last-completed counters). Presets come from `LOCAL_LLM_PRESETS`.
+**Switching the local server (DP-438):** the leftmost chip, `⇄ <name>`, names the server `model local` is talking to — a preset's label, or `host:port`. Click it to switch: type any URL (or pick a preset to fill it in) and press **apply**. The switch takes effect for the next local request: a request already streaming finishes on the old server, and a reply mid-way through tool calls sends its next step to the new one. An applied switch is **temporary** — the chip says `unsaved` and the engine returns to `LOCAL_LLM_URL` when it restarts. **save** keeps it across restarts; **reset** drops both and goes back to `LOCAL_LLM_URL`. All three need the operator token. A preset can also carry its box's `kcpp-progress` sidecar, so the live ingestion bar follows the switch; a typed-in URL has none and falls back to Strata's `/metrics` (KoboldCPP shows last-completed counters). Presets come from `LOCAL_LLM_PRESETS`, a JSON list of `{"label", "url", "progress_url"?}`; none are shipped.
 
 The line reflects the *backend*, not your tab: a generation started from Discord, an agent, or another browser shows as busy here too.
 
@@ -218,7 +218,7 @@ Reading logs needs the operator token, unlike most portal reads, because logs ho
 - **A Strata restart keeps the conversation in progress (DP-405B, CT102).** On stop, Strata saves the live conversation to disk, and on start it restores it once the model has loaded. The next turn then continues without re-reading the prompt, which takes about 50 s at 130k tokens. Conversations parked in RAM are still lost on a restart. Install steps are in `services/strata/README.md`.
 - **If a box dies before a reply starts, the request goes to the other one.** A reply already streaming is not re-sent; it fails, as it did with one server.
 
-`GET http://10.0.0.70:5001/router/status` shows each box's state, and every response carries an `X-Inference-Backend` header naming the box that served it. The statusline's backend switch still pins derpr to one box directly, bypassing the router.
+`GET http://CT100_IP:5001/router/status` shows each box's state, and every response carries an `X-Inference-Backend` header naming the box that served it. The statusline's backend switch still pins derpr to one box directly, bypassing the router.
 
 **One statusline row per server, with who asked (DP-499).** While derpr talks to the router, the portal statusline shows one row for each box that is up (the primary always gets a row: `down` when it cannot answer, `model not loaded` when it answers with its model unloaded, so an outage stays visible). Each row carries the same chips as the single-server line (state, ingest, gen, stop, gens/uptime), read from that box, plus **who the work is for**:
 
@@ -326,7 +326,7 @@ back with `what origin_allowlist`; clear it with `set origin_allowlist none`.
 > field from a Discord channel that the list itself allows, and this cannot
 > happen.
 - Guild ids may be written unquoted in a persona file (`"origin_allowlist":
-  [347812763093172225]`) — they are numbers, and the file accepts them as such.
+  [100000000000000001]`) — they are numbers, and the file accepts them as such.
 - Changing the field is recorded in the audit log (`origin_allowlist_change`,
   with the operator, the previous list and the new one), like `explicit_overrides`.
 - This is not the same gate as operator gating: operator gating asks *may this
@@ -334,7 +334,7 @@ back with `what origin_allowlist`; clear it with `set origin_allowlist none`.
   A persona can be reachable but non-operator, and it can be operator-authenticated
   in a guild that its allowlist excludes.
 
-**Operator gating (DP-277):** commands that reconfigure a persona or the system — `set`, `add`, `delete`, `remember`, `trust`, `untrust`, `update_models` — are **control-plane** and only honored from an authenticated operator origin: an allowlisted Discord server/channel/user (`OPERATOR_ALLOWLIST`, matched against gateway-asserted ids) or the portal's operator-authenticated control surface. From any other origin (unlisted Discord channels, email, ticket bodies, anonymous portal chat) they are refused with `Refused: '<command>' is an operator command…` — this is the structural defense against injected instructions trying to reconfigure an agent. Read and lifecycle commands (`what`, `detail`, `help`, `dump_last`, `dump_history`, `hello`, `goodbye`) stay open to everyone.
+**Operator gating (DP-277):** commands that reconfigure a persona or the system — `set`, `add`, `delete`, `remember`, `trust`, `untrust`, `update_models` — are **control-plane** and only honored from an authenticated operator origin: an allowlisted Discord server/channel/user (`OPERATOR_ALLOWLIST`, matched against gateway-asserted ids; unset means no Discord origin is an operator) or the portal's operator-authenticated control surface. From any other origin (unlisted Discord channels, email, ticket bodies, anonymous portal chat) they are refused with `Refused: '<command>' is an operator command…` — this is the structural defense against injected instructions trying to reconfigure an agent. Read and lifecycle commands (`what`, `detail`, `help`, `dump_last`, `dump_history`, `hello`, `goodbye`) stay open to everyone.
 
 ### Conversation Control
 
@@ -1058,7 +1058,7 @@ Settings, per instance in `agents.json` under `codr`:
 - `notify_per_hour` (default `20`; meant never to be hit unless something is broken).
 - `start_tasks` (default `true`): `false` keeps the watcher and relay running but
   starts no new tasks.
-- `pool_url` (default `http://10.0.0.70:5001/v1`) and `pool_context`
+- `pool_url` (default `http://localhost:5001/v1`) and `pool_context`
   (default `262144`): the provider codr's subagent uses.
 - `mcp` (default none): MCP servers codr may use, written into the managed
   `.opencode/opencode.json` as its `mcp` block, in opencode's own format: each
@@ -1295,12 +1295,12 @@ ticket with `queue_codr_task`. The codr agent starts a ticket as soon as its fol
 is in the queue, so the preparation comes first; its worktree is cut from that
 repo's checked-out branch, and seeding never replaces files that are already there.
 
-**Setting it up.** `STAGR_SERVER_URL` (e.g. `http://10.0.0.76:4096`) and
+**Setting it up.** `STAGR_SERVER_URL` (e.g. `http://STAGR_VM_IP:4096`) and
 `STAGR_SERVER_PASSWORD` (from `/etc/opencode/serve.env` on the setup box) in
 `.env`; the network tools also need `PVE_TOOLS_ENABLED`, the `derpr-egress`
 verb on the node (`services/pve/README.md`, for WAN), and a second node key for
 host `derpr` with `agent-net` there (`services/sandbox-net/README.md`, for LAN;
-`PVE_NET_SSH_HOST`, default `10.0.0.74`, and `PVE_NET_SSH_KEY`, default
+`PVE_NET_SSH_HOST`, no default, and `PVE_NET_SSH_KEY`, default
 `/run/secrets/pve_derpr_net`). Add the persona the same way as
 [hypr](#hypr--the-infra-operator-opt-in-not-seeded), and pin it to yourself with
 `set origin_allowlist <guild>/<channel>/<your user id> portal` from that channel.
@@ -1709,8 +1709,8 @@ The web portal (`:5003`) is the capability control surface — its persona/tools
 > gates who may *address* a persona; it does not gate these reads.**
 >
 > This is an **accepted risk, valid only while the portal is LAN-only.** The
-> shipped deployment satisfies that: `Caddyfile` serves `10.0.0.70:5003` /
-> `derpr-host:5003` with `tls internal` — a private address and a private CA,
+> shipped deployment satisfies that: `Caddyfile` serves
+> `PORTAL_HOST:5003` (`localhost` unless set) with `tls internal` — a private address and a private CA,
 > no public hostname, no ACME certificate, no tunnel. `docker-compose.yml` also
 > publishes the app's plaintext port on host `:5004`, which is likewise
 > LAN-only and likewise unauthenticated for reads.
@@ -2041,7 +2041,8 @@ required.
 
 Disabled by default. Enable with `PVE_TOOLS_ENABLED=true` and mount the pve SSH
 key into the container. Config knobs: `PVE_SSH_HOST`/`PVE_SSH_USER`/`PVE_SSH_KEY`/
-`PVE_SSH_TIMEOUT` (the node + how to reach it) and `PVE_MODEL_HOST_VMID` (GPU
+`PVE_SSH_TIMEOUT` (the node + how to reach it; `PVE_SSH_HOST` has no default, and until it is
+set every call returns "node address is not configured") and `PVE_MODEL_HOST_VMID` (GPU
 container id whose systemd units bind `:5001`). When disabled, every tool call
 returns a clear "disabled" error instead of attempting SSH.
 
@@ -2763,7 +2764,7 @@ Personas with `service_bindings: ["agents"]` and the relevant tools enabled can:
 
 There is no user-level permission system. Access to tools is controlled entirely by persona configuration (enabled tools and service bindings). Any user who can message a persona inherits that persona's tool access.
 
-Agent configuration (schedule intervals, notification channels, recipients) is driven by the instance's `agents.json` (seeded from `config/agents.json`), not by LLM decisions.
+Agent configuration (schedule intervals, notification channels, recipients) is driven by the instance's `agents.json` (seeded from `config/agents.json`), not by LLM decisions. The shipped file has no Discord ids: fill in `recipients` and codr's `notification_target` in the instance's copy, or those messages are logged instead of sent.
 
 ## Long-term Memory
 
@@ -2797,16 +2798,16 @@ The semantic memory tier can be backed by [vectorize-io/hindsight](https://githu
 
 ### Deployment
 
-**Production (since 2026-05-19):** Hindsight runs in CT100 `derpr-host` (`10.0.0.70`, on Proxmox host `derpr` since 2026-10-21), bound to `0.0.0.0:8888`; the derpr default `HINDSIGHT_URL` points there. The stack is **maintained out-of-repo** on that host — a Linux container since the 2026-06-23 Proxmox cutover — under `/opt/configs/hindsight/` (compose file + `kobold-lb.conf` + engine patches; the `C:\Server\Hindsight\` path older notes quote is the retired Windows install) — this repo no longer ships a Hindsight compose template. For offline/local development, recreate a compose from the host copy (bind `127.0.0.1:8888` and point the kobold-proxy upstream at a reachable kobold).
+**Production (since 2026-05-19):** Hindsight runs in CT100 (on Proxmox host `derpr` since 2026-10-21), bound to `0.0.0.0:8888`; the instance's `HINDSIGHT_URL` points there (the shipped default is `http://localhost:8888`). The stack is **maintained out-of-repo** on that host — a Linux container since the 2026-06-23 Proxmox cutover — under `/opt/configs/hindsight/` (compose file + `kobold-lb.conf` + engine patches; the `C:\Server\Hindsight\` path older notes quote is the retired Windows install) — this repo no longer ships a Hindsight compose template. For offline/local development, recreate a compose from the host copy (bind `127.0.0.1:8888` and point the kobold-proxy upstream at a reachable kobold).
 
 The stack runs two containers:
 
-- `hindsight-memory` — the API server (`ghcr.io/vectorize-io/hindsight`), bound to `0.0.0.0:8888` on `10.0.0.70`. Its compose sets `HINDSIGHT_API_WORKER_MAX_RETRIES=1344` and `HINDSIGHT_API_WORKER_TASK_RETRY_BACKOFF_SECONDS=900` (DP-443): Hindsight retries a job whose model call failed every 15 minutes for 14 days, instead of its default three tries a minute apart. **Required** — without them a model-server outage longer than about four minutes loses every memory sent during it (see failure modes).
+- `hindsight-memory` — the API server (`ghcr.io/vectorize-io/hindsight`), bound to `0.0.0.0:8888` on `CT100_IP`. Its compose sets `HINDSIGHT_API_WORKER_MAX_RETRIES=1344` and `HINDSIGHT_API_WORKER_TASK_RETRY_BACKOFF_SECONDS=900` (DP-443): Hindsight retries a job whose model call failed every 15 minutes for 14 days, instead of its default three tries a minute apart. **Required** — without them a model-server outage longer than about four minutes loses every memory sent during it (see failure modes).
 - `hindsight-kobold-proxy` — nginx LB sidecar that load-balances `:5001` across LAN koboldcpp instances (`kobold-lb.conf`), and (DP-405B) across the R9700 via the inference router's background port. That member answers 503 whenever chat is using the R9700, and the pool sends the job to the next worker. Jobs that arrive while another job is running queue in the router (DP-524) (see "More than one server behind `:5001`"). The hindsight container itself has **no** internet egress (paranoid mode; the decision record is `project/decisions/security/2026-05-05-hindsight-paranoid-mode.md` in the private notes repo).
 
 ### Required host services
 
-- **kobold.cpp** with an OpenAI-compatible `/v1` endpoint and a model loaded. The production proxy on `10.0.0.70` routes to the LAN kobold instances configured in `kobold-lb.conf` (live: `10.0.0.69:5001`; `10.0.0.67:5001` is the laptop, intermittent).
+- **kobold.cpp** with an OpenAI-compatible `/v1` endpoint and a model loaded. The production proxy on `CT100_IP` routes to the LAN kobold instances configured in `kobold-lb.conf` (live: `DT21_IP:5001`; `OMEN_IP:5001` is the laptop, intermittent).
 - Docker Desktop / Docker Engine.
 
 If kobold is offline, chat blocks wait in `Retain_Block` and are retried until Hindsight accepts them, and stay in the prompt until it finishes extracting them (DP-495, below); other retains are dropped (see failure modes below). Recall returns the existing corpus.
@@ -2817,7 +2818,7 @@ Set in `.env` (or `config/global_config.py`):
 
 ```
 SEMANTIC_BACKEND=hindsight
-HINDSIGHT_URL=http://10.0.0.70:8888
+HINDSIGHT_URL=http://localhost:8888
 ```
 
 Restart the bot. `MemoryManager.__init__` will instantiate `HindsightBackend` instead of `SqliteSemanticBackend`. Legacy SQLite-shape methods (`store_segment`, `retrieve_relevant_summaries`, …) will raise `NotImplementedError` if called — every caller must migrate to `retain_turn` / `recall` first.

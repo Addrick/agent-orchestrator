@@ -1,11 +1,11 @@
 # `services/inference-router` — the local inference front door (DP-483)
 
-Everything that wants "the local model" talks to `10.0.0.70:5001` on CT100: derpr, codr, codr's
+Everything that wants "the local model" talks to `CT100_IP:5001` on CT100: derpr, codr, codr's
 subagents. User-facing behaviour: `docs/user_guide.md`, "More than one server behind `:5001`".
 
 ```
 :5001 inference-router ─┬─ r9700: 127.0.0.1:5006 r9700-proxy (nginx) ─ CT101 .72, CT102 .73 / CT103 .78 backups
-                        └─ dt21:  10.0.0.69:5001 Strata, on demand
+                        └─ dt21:  DT21_IP:5001 Strata, on demand
 ```
 
 | File | On CT100 at | What it is |
@@ -35,19 +35,19 @@ and each box remembers the prefixes it has served, so clients send no session he
 `choose()`; its tests read as the spec. Restarting the router forgets the prefixes, so each
 conversation may re-read once.
 
-- `ROUTER_BACKENDS` — `name=host:port,…`, primary first (default `r9700=127.0.0.1:5006,dt21=10.0.0.69:5001`).
+- `ROUTER_BACKENDS` — `name=host:port,…`, primary first (default `r9700=127.0.0.1:5006,dt21=DT21_IP:5001`).
 - `ROUTER_MOVE_CHARS` (40000) — a conversation with less than this cached is cheap to move.
 - `ROUTER_QUIET_S` (120) — a box idle this long has no conversation between steps on it.
 - `ROUTER_HOST` / `ROUTER_PORT` (`0.0.0.0` / `5001`).
 - `ROUTER_BACKGROUND_PORT` (unset = off) — the listener Hindsight's pool reaches (DP-405B, below).
 - `ROUTER_BACKGROUND_BACKENDS` (the primary) — boxes that may take background work. dt21's `:5001` is Adam's own.
 - `ROUTER_BACKGROUND_HOLDOFF_S` (`ROUTER_QUIET_S`) — seconds since the last chat before a box takes a background job.
-- `ROUTER_PUBLIC_HOST` (`10.0.0.70`) — the `Host` a loopback backend is addressed as (polls, background jobs).
+- `ROUTER_PUBLIC_HOST` (`CT100_IP`) — the `Host` a loopback backend is addressed as (polls, background jobs).
 
 ## Background work: Hindsight behind chat (DP-405B)
 
 Hindsight's nginx pool (`hindsight-kobold-proxy`, CT100 `/opt/configs/hindsight/kobold-lb.conf`) lists
-`10.0.0.70:<ROUTER_BACKGROUND_PORT>` as one more worker. On that port:
+`CT100_IP:<ROUTER_BACKGROUND_PORT>` as one more worker. On that port:
 
 - A job runs only on a background box that is **running Strata or Radiance** (Strata: its `/metrics` has an `engine` block; Radiance: `owned_by` in `/v1/models`, cancel-on-disconnect measured 2026-12-04; kcpp's
   cancel-on-disconnect is unverified), has no chat in flight or queued, runs no other job, and has had no chat for
@@ -103,7 +103,7 @@ answer. No proxy in this chain acts on an engine's status any more: `r9700-proxy
 `error timeout`. Hindsight's pool re-sends a 502 to another worker on purpose, and Hindsight retries any 5xx.
 
 The `Host` header passes through untouched, so every Strata needs the callers' hosts in
-`allowed_hosts` (it answers 403 otherwise): `10.0.0.70`, `host.docker.internal`.
+`allowed_hosts` (it answers 403 otherwise): `CT100_IP`, `host.docker.internal`.
 
 ## Deploy (by hand; CI does not cover it)
 
@@ -126,7 +126,7 @@ engine's error, though an HTML error page from an older conf still counts as a s
 save-on-stop / restore-on-start units are a separate install: `services/strata/README.md`.
 
 Background work also needs, in `kobold-lb.conf`'s `kobold_pool`, a
-`server 10.0.0.70:5007 max_fails=0;` line, and in its `location /` the line
+`server CT100_IP:5007 max_fails=0;` line, and in its `location /` the line
 `proxy_next_upstream error timeout http_502 http_503 non_idempotent;`. That way a refused or preempted
 job (503) or a schema failure (502) goes to the next worker. Without `non_idempotent`, nginx never re-sends
 a POST. Keep `max_fails=0` on that line: nginx counts each 503 it retries as a failure, so with `max_fails=2` two
@@ -135,7 +135,7 @@ caught per request by `proxy_connect_timeout`. Then run `docker restart hindsigh
 
 Update the router: copy the file, `docker restart inference-router`.
 
-Verify: `curl -s 10.0.0.70:5001/router/status`. Since DP-499 it also lists each box's running `jobs` and the
+Verify: `curl -s CT100_IP:5001/router/status`. Since DP-499 it also lists each box's running `jobs` and the
 `held` queue, each with its `requester` (the `X-Inference-Requester` header, else `hindsight` on the background port,
 else the caller's IP), and each box's last `/metrics` (Strata) or `/api/extra/perf` (kcpp) sample, which the portal's
 per-server statusline rows read. Logs: `docker logs inference-router`, one line per

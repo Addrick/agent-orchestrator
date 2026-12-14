@@ -1079,9 +1079,9 @@ def test_origin_allowlist_accepts_unquoted_guild_ids(base_persona_args):
     unquoted. It must not raise — the exception was swallowed by
     load_personas_from_file's blanket except, which dropped EVERY user persona
     and let the next mutating dev command save an empty list over the file."""
-    p = Persona(**base_persona_args, origin_allowlist=[347812763093172225])
-    assert p.get_origin_allowlist() == ["347812763093172225"]
-    assert p.is_addressable_from(_origin(server="347812763093172225")) is True
+    p = Persona(**base_persona_args, origin_allowlist=[100000000000000001])
+    assert p.get_origin_allowlist() == ["100000000000000001"]
+    assert p.is_addressable_from(_origin(server="100000000000000001")) is True
     assert p.is_addressable_from(_origin(server="99999")) is False
 
 
@@ -1095,14 +1095,14 @@ def test_persona_file_with_unquoted_guild_id_still_loads(tmp_path):
     save_file = tmp_path / "personas.json"
     save_file.write_text(json.dumps({"personas": [
         {"name": "gated", "model_name": "m", "prompt": "p",
-         "origin_allowlist": [347812763093172225]},
+         "origin_allowlist": [100000000000000001]},
         {"name": "other", "model_name": "m", "prompt": "p"},
     ], "models": {}}))
     loaded = store.load_personas_from_file(str(save_file))
     assert loaded is not None, "a bad allowlist must not drop every persona"
     assert set(loaded) == {"gated", "other"}
     assert loaded["gated"].is_addressable_from(
-        _origin(server="347812763093172225")) is True
+        _origin(server="100000000000000001")) is True
 
 
 def test_origin_allowlist_bare_string_is_one_entry(base_persona_args):

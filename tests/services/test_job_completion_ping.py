@@ -31,7 +31,7 @@ _SERVICES = Path(__file__).resolve().parents[2] / "services" / "pve"
 _INSTALL = _SERVICES / "derpr-model-install"
 _TIER = _SERVICES / "derpr-model-tier"
 
-URL = "http://10.0.0.70:5003/api/v1/model_job/complete"
+URL = "http://192.0.2.70:5003/api/v1/model_job/complete"
 
 
 def _fake_bin(tmp_path: Path, *, curl_exit: int = 0) -> Path:

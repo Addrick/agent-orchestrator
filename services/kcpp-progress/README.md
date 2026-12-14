@@ -32,7 +32,7 @@ systemctl daemon-reload && systemctl enable --now kcpp-progress
 curl -s localhost:5011/progress
 ```
 
-Engine side: `KOBOLD_PROGRESS_URL=http://10.0.0.72:5011`. Unset, `/api/extra/prefill` reports
+Engine side: `KOBOLD_PROGRESS_URL=http://CT101_IP:5011`. Unset, `/api/extra/prefill` reports
 `available: false` and the statusline falls back to last-completed counters — nothing breaks where
 the sidecar is absent.
 

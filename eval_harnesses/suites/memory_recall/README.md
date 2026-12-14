@@ -36,10 +36,15 @@ Author flow:
 
 ## Frozen fixtures
 
-The suite ships frozen fixtures so it runs without depending on the live
+The suite uses frozen fixtures so it runs without depending on the live
 user DB or a re-seeded Hindsight bank on every invocation.
 
-### Sqlite slice — `fixtures/slice.sql`
+### Sqlite slice — `fixtures/slice.sql` (not in the repo)
+
+The slice holds real conversations, so it is gitignored (DP-328). The operator's copy is in
+the private notes repo, `project/eval_results/private-fixtures/memory_recall/`; copy it here
+to run the sqlite scenarios in `scenarios.json`. Without it they fail with
+`slice SQL not found`. To use your own data, rebuild the slice and write matching scenarios.
 
 A `.sql` dump of selected `Memory_Segments` + `Memory_Summaries` (with
 embedding BLOBs) + `User_Interactions` + `Message_Embeddings`. Schema is

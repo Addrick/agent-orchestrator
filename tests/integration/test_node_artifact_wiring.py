@@ -83,10 +83,14 @@ def test_debug_channel_comes_from_the_recipients_prod_configures(monkeypatch, en
 
 def test_the_shipped_agents_json_resolves_a_debug_channel(monkeypatch):
     """The real config file, not a fixture: if `debug` disappears from it the
-    check silently stops again."""
+    check silently stops again. Its id ships unset (DP-328), which must read as
+    "no channel", and a filled-in id must resolve."""
     import json
     from pathlib import Path
     monkeypatch.setattr(main, "DISCORD_DEBUG_CHANNEL", 0)
     cfg = json.loads((Path(main.__file__).resolve().parents[1] / "config" / "agents.json")
                      .read_text(encoding="utf-8"))
-    assert main._debug_channel_id(cfg) > 0
+    assert main._debug_channel_id(cfg) == 0
+    assert "discord_channel_id" in cfg["recipients"]["debug"]
+    cfg["recipients"]["debug"]["discord_channel_id"] = "100000000000000005"
+    assert main._debug_channel_id(cfg) == 100000000000000005

@@ -73,7 +73,7 @@ never reach it. `journalctl -t derpr-pve` carries the audit trail.
 
 ## Deploying
 
-All commands run as root on the Proxmox node (`10.0.0.71` on this deployment).
+All commands run as root on the Proxmox node (`GPU_NODE_IP` on this deployment).
 
 ```bash
 # 1. wrapper — scp it, never pipe it. A heredoc over ssh mangles the
@@ -217,12 +217,12 @@ set. Add to **both** `/etc/default/derpr-model-install` and
 `/etc/default/derpr-model-tier`:
 
 ```sh
-# On this deployment: CT100 (10.0.0.70), host port 5004, which docker-compose
+# On this deployment: CT100 (CT100_IP), host port 5004, which docker-compose
 # publishes straight to the container's 5003. Deliberately NOT host 5003 —
 # that is Caddy with `tls internal`, whose self-signed cert `curl -f` refuses
 # and which would need the node to carry Caddy's root CA for no gain on a LAN
 # hop between two guests of the same node.
-DERPR_CALLBACK_URL=http://10.0.0.70:5004/api/v1/model_job/complete
+DERPR_CALLBACK_URL=http://CT100_IP:5004/api/v1/model_job/complete
 DERPR_CALLBACK_TIMEOUT=10
 ```
 

@@ -41,11 +41,6 @@ def refresh_es_index():
     """Forces Elasticsearch to flush pending writes so they become searchable immediately."""
     es_url = os.environ.get("ZAMMAD_ES_URL")
     if not es_url:
-        es_url = "http://10.0.0.70:9200"
-        os.environ["ZAMMAD_ES_URL"] = es_url
-        print(f"DEBUG: Using HARDCODED ES_URL: {es_url}")
-
-    if not es_url:
         return
 
     try:

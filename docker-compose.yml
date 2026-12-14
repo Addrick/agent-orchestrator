@@ -64,6 +64,9 @@ services:
     image: caddy:latest
     container_name: derpr_caddy
     restart: unless-stopped
+    environment:
+      # The private address or name the portal is opened at (see Caddyfile).
+      - PORTAL_HOST=${PORTAL_HOST:-localhost}
     ports:
       - "5003:5003"
     volumes:

@@ -312,8 +312,8 @@ def test_codr_agent_built_from_the_shipped_config():
     shipped = mgr.config["agents"]["codr"]
     assert shipped["auto_start"] is False
     agent = mgr._build_agent_instance("codr", CodrAgent, shipped)
-    assert agent.cfg["notification_target"] == {"channel": "discord_channel", "recipient": "1562589289332609075"}
-    assert agent.cfg["pool_url"] == "http://10.0.0.70:5001/v1"
+    assert agent.cfg["notification_target"] == {"channel": "discord_channel", "recipient": None}
+    assert agent.cfg["pool_url"] == "http://localhost:5001/v1"
     assert agent.persona_name == "codr" and agent.directory.endswith("/codr")
     assert "_recipients" not in agent.cfg
     # The queue is the instance's (DP-481); the shipped battery still loads as tasks.
@@ -364,7 +364,7 @@ def test_codr_mcp_absent_writes_no_mcp_block_and_present_passes_through(tmp_path
 
     assert "mcp" not in managed(_codr_manager(tmp_path))
     mcp = {"docs": {"type": "local", "command": ["python3", "-m", "docs_mcp"], "environment": {"X": "1"}},
-           "derpr": {"type": "remote", "url": "http://10.0.0.70:9000/mcp", "enabled": False}}
+           "derpr": {"type": "remote", "url": "http://192.0.2.70:9000/mcp", "enabled": False}}
     assert managed(_codr_manager(tmp_path, mcp))["mcp"] == mcp
 
 

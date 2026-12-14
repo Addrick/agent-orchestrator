@@ -30,7 +30,7 @@ Measured on CT102 (engine 0.1.52, 2026-11-04):
 
 ### Install (by hand; CI does not deploy CT102)
 
-From the node (`ssh -i ~/.ssh/derpr-host root@10.0.0.71`), with the three files copied to the node's `/tmp`:
+From the node (`ssh -i ~/.ssh/derpr-host root@GPU_NODE_IP`), with the three files copied to the node's `/tmp`:
 
 ```bash
 pct push 102 /tmp/strata-slot-persist /opt/strata/strata-slot-persist --perms 755

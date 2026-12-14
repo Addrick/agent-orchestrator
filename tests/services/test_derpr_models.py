@@ -95,7 +95,7 @@ class FakeNode:
             rows = [f"{v}  {'running' if on else 'stopped'}  ct{v}" for v, on in self.running.items()]
             return 0, "\n".join(["VMID Status Lock Name", *rows])
         if argv[:2] == ["pct", "config"]:
-            return 0, f"net0: name=eth0,bridge=vmbr0,ip=10.0.0.{argv[2]}/24,type=veth"
+            return 0, f"net0: name=eth0,bridge=vmbr0,ip=192.0.2.{argv[2]}/24,type=veth"
         if argv[:2] == ["pct", "shutdown"]:
             self.running[argv[2]] = False
             for unit in self.units[argv[2]].values():
@@ -358,4 +358,4 @@ def test_ready_means_loaded_where_the_engine_can_say(monkeypatch, ready, body, e
             return body
 
     monkeypatch.setattr(dm.urllib.request, "urlopen", lambda url, timeout: Response())
-    assert dm.is_ready({"ready": ready}, "10.0.0.1") is expected
+    assert dm.is_ready({"ready": ready}, "192.0.2.1") is expected
