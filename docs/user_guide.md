@@ -2764,7 +2764,7 @@ Personas with `service_bindings: ["agents"]` and the relevant tools enabled can:
 
 There is no user-level permission system. Access to tools is controlled entirely by persona configuration (enabled tools and service bindings). Any user who can message a persona inherits that persona's tool access.
 
-Agent configuration (schedule intervals, notification channels, recipients) is driven by the instance's `agents.json` (seeded from `config/agents.json`), not by LLM decisions. The shipped file has no Discord ids: fill in `recipients` and codr's `notification_target` in the instance's copy, or those messages are logged instead of sent.
+Agent configuration (schedule intervals, notification channels, recipients) is driven by the instance's `agents.json` (seeded from `config/agents.json`), not by LLM decisions. The shipped file has no Discord ids: fill in `recipients` and codr's `notification_target` in the instance's copy, or those messages are not sent.
 
 ## Long-term Memory
 
