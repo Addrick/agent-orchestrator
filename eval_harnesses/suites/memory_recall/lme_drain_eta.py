@@ -5,7 +5,7 @@ the drain rate (facts/min) from the first sample onward, and projects when
 each bank — and the whole set — reaches zero pending.
 
 Standalone (urllib only, no project imports) so it can point at any server.
-Defaults target the granite/testing hindsight server at 10.0.0.70:8890.
+Defaults target the granite/testing hindsight server at localhost:8890.
 
 Usage:
     # auto-discover banks, poll every 60s until drained
@@ -16,7 +16,7 @@ Usage:
         --interval 30 --max-polls 2
 
     # explicit server + banks
-    python .../lme_drain_eta.py --url http://10.0.0.70:8890 \\
+    python .../lme_drain_eta.py --url http://localhost:8890 \\
         --banks lme_m_8fb83627_granite,lme_m_1c549ce4_granite
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-DEFAULT_URL = "http://10.0.0.70:8890"
+DEFAULT_URL = "http://localhost:8890"
 API_PREFIX = "/v1/default"
 
 

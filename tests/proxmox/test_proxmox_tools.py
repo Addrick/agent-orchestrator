@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from typing import List, Sequence
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,7 +16,7 @@ from config import global_config
 from src.proxmox.handler import (
     ProxmoxToolHandler, _MODELS_SCRIPT as MODELS_SCRIPT, _TIER_SCRIPT as TIER_SCRIPT,
 )
-from src.proxmox.ssh import SSHError, SSHResult, SSHRunner, _reject_bad_args
+from src.proxmox.ssh import SSHError, SSHResult, SSHRunner, _reject_bad_args, derpr_host_runner
 
 
 #: /sys/class/drm on the GPU CT: one card, its connector nodes, the render node.
@@ -206,6 +207,29 @@ def test_ssh_runner_config_defaults(monkeypatch):
     monkeypatch.setattr(global_config, "PVE_SSH_TIMEOUT", 9.0)
     r = SSHRunner()
     assert r._host == "1.2.3.4" and r._user == "root" and r._key == "/k" and r._timeout == 9.0
+
+
+@pytest.mark.asyncio
+async def test_unset_node_address_refuses_before_ssh(monkeypatch):
+    """DP-328: no address ships, so an unset one must fail clearly and start no ssh."""
+    spawn = AsyncMock()
+    monkeypatch.setattr("src.proxmox.ssh.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(global_config, "PVE_SSH_HOST", "")
+    with pytest.raises(SSHError, match="not configured"):
+        await SSHRunner().run(["pct", "list"])
+    spawn.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unset_second_host_never_reaches_the_first(monkeypatch):
+    """The sandbox LAN switch must not land on the GPU node when its own host is unset."""
+    spawn = AsyncMock()
+    monkeypatch.setattr("src.proxmox.ssh.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(global_config, "PVE_SSH_HOST", "1.2.3.4")
+    monkeypatch.setattr(global_config, "PVE_NET_SSH_HOST", "")
+    with pytest.raises(SSHError, match="PVE_NET_SSH_HOST"):
+        await derpr_host_runner().run(["agent-net", "stagr", "lan", "status"])
+    spawn.assert_not_awaited()
 
 
 # -- DP-332: gpu_status ------------------------------------------------------

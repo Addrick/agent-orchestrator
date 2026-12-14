@@ -55,6 +55,9 @@ eval_harnesses/results/*.log
 .eval_cache/
 eval_harnesses/suites/memory_recall/fixtures/.test_persona_seeded.json
 
+# Real conversations (DP-328); the copy lives in the private notes repo
+eval_harnesses/suites/memory_recall/fixtures/slice.sql
+
 # Local exploration artifacts & dev-machine configs (not for public repo)
 scratch/
 gatus_config.yaml

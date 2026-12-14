@@ -3097,8 +3097,8 @@ def test_reasoning_event_is_a_reasoning_content_delta():
 
 # -------- DP-438: /api/v1/local_backend (runtime local-server switch) --------
 
-_PRESETS = ('[{"label": "ct101", "url": "http://10.0.0.72:5001", "progress_url": "http://10.0.0.72:5011"},'
-            ' {"label": "dt21", "url": "http://10.0.0.69:5001"}]')
+_PRESETS = ('[{"label": "ct101", "url": "http://192.0.2.72:5001", "progress_url": "http://192.0.2.72:5011"},'
+            ' {"label": "dt21", "url": "http://192.0.2.69:5001"}]')
 
 
 def _backend_adapter(monkeypatch, tmp_path):
@@ -3121,10 +3121,10 @@ def test_local_backend_get_reports_env_and_presets(monkeypatch, tmp_path):
 def test_local_backend_put_save_delete_roundtrip(monkeypatch, tmp_path):
     adapter, mm = _backend_adapter(monkeypatch, tmp_path)
     with TestClient(adapter.app) as client:
-        r = client.put("/api/v1/local_backend", json={"url": "10.0.0.69:5001"})
+        r = client.put("/api/v1/local_backend", json={"url": "192.0.2.69:5001"})
         assert r.status_code == 200
         assert (r.json()["url"], r.json()["label"], r.json()["source"]) == (
-            "http://10.0.0.69:5001", "dt21", "temporary")
+            "http://192.0.2.69:5001", "dt21", "temporary")
         assert client.post("/api/v1/local_backend/save").json()["source"] == "saved"
         assert client.delete("/api/v1/local_backend").json()["source"] == "env"
     mm.close()
@@ -3157,10 +3157,10 @@ def test_local_backend_switch_moves_perf_and_prefill(monkeypatch, tmp_path):
 
     monkeypatch.setattr(adapter._http, "get", _fake_get)
     with TestClient(adapter.app) as client:
-        client.put("/api/v1/local_backend", json={"url": "http://10.0.0.72:5001"})
+        client.put("/api/v1/local_backend", json={"url": "http://192.0.2.72:5001"})
         client.get("/api/extra/perf")
         client.get("/api/extra/prefill")
-    assert seen == ["http://10.0.0.72:5001/api/extra/perf", "http://10.0.0.72:5011/progress"]
+    assert seen == ["http://192.0.2.72:5001/api/extra/perf", "http://192.0.2.72:5011/progress"]
     mm.close()
 
 
@@ -3229,7 +3229,7 @@ def test_inference_servers_projects_each_box_with_who_its_work_is_for(monkeypatc
         "backends": [
             {"name": "r9700", "url": "http://127.0.0.1:5006", "primary": True, "healthy": True, "model": "m",
              "jobs": [{"requester": "stagr", "kind": "chat", "elapsed_s": 12.0}], "metrics": strata, "perf": None},
-            {"name": "dt21", "url": "http://10.0.0.69:5001", "healthy": True, "external_busy": True,
+            {"name": "dt21", "url": "http://192.0.2.69:5001", "healthy": True, "external_busy": True,
              "state": "up", "sample_age_s": 1.5,
              "jobs": [], "metrics": None, "perf": kcpp_perf},
         ],
@@ -3246,7 +3246,7 @@ def test_inference_servers_projects_each_box_with_who_its_work_is_for(monkeypatc
     assert dt21["prefill"] is None and dt21["external_busy"] is True
     assert (dt21["state"], dt21["sample_age_s"]) == ("up", 1.5)
     assert r9700["state"] == "up" and r9700["sample_age_s"] is None  # derived when the router omits it
-    assert "10.0.0.69" not in r.text and "127.0.0.1" not in r.text, "box URLs stay server-side"
+    assert "192.0.2.69" not in r.text and "127.0.0.1" not in r.text, "box URLs stay server-side"
     mm.close()
 
 

@@ -35,7 +35,7 @@ class _Transport:
         return self.closing
 
     def get_extra_info(self, name: str, default=None):
-        return {"peername": ("10.0.0.67", 51334), "sockname": ("10.0.0.69", 5003)}.get(name, default)
+        return {"peername": ("192.0.2.67", 51334), "sockname": ("192.0.2.69", 5003)}.get(name, default)
 
     def pause_reading(self) -> None: ...
     def resume_reading(self) -> None: ...
@@ -70,5 +70,5 @@ def test_guarded_protocol_sends_one_400_and_drops_late_bytes(caplog):
     assert transport.written.count(b"HTTP/1.1 400") == 1
     rejections = [r for r in caplog.records if r.name == "src.interfaces.http_protocol"]
     assert len(rejections) == 1
-    assert "10.0.0.67:51334" in rejections[0].getMessage()
+    assert "192.0.2.67:51334" in rejections[0].getMessage()
     assert "\\x16\\x03\\x01" in rejections[0].getMessage()

@@ -102,7 +102,8 @@ class SSHRunner:
         key_path: str | None = None,
         timeout: float | None = None,
     ) -> None:
-        self._host = host or global_config.PVE_SSH_HOST
+        # `is None`, not `or`: an unset second host must not fall back to the first.
+        self._host = global_config.PVE_SSH_HOST if host is None else host
         self._user = user or global_config.PVE_SSH_USER
         self._key = key_path or global_config.PVE_SSH_KEY
         self._timeout = timeout if timeout is not None else global_config.PVE_SSH_TIMEOUT
@@ -120,6 +121,8 @@ class SSHRunner:
         """
         argv = list(argv)
         _reject_bad_args(argv)
+        if not self._host:
+            raise SSHError("node address is not configured (set PVE_SSH_HOST, or PVE_NET_SSH_HOST for the sandbox host)")
         ssh_cmd = [
             "ssh",
             "-i", self._key,

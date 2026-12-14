@@ -102,7 +102,7 @@ def _make_tagger(response=None, persona_present=True, raises=None,
 _DM_CONFIG = {
     "report_unmatched_formats": True,
     "notification_defaults": {"channel": "discord_dm", "recipient": "adrich"},
-    "_recipients": {"adrich": {"discord_user_id": "321783731146850305"}},
+    "_recipients": {"adrich": {"discord_user_id": "100000000000000003"}},
 }
 
 
@@ -154,7 +154,7 @@ async def test_tag_dms_operator_on_novel_format():
     router.send.assert_awaited_once()
     kwargs = router.send.await_args.kwargs
     assert kwargs["channel"] == "discord_dm"
-    assert kwargs["recipient"] == "321783731146850305"  # resolved from _recipients
+    assert kwargs["recipient"] == "100000000000000003"  # resolved from _recipients
     assert "Q2 2026" in kwargs["body"]
 
 
@@ -263,10 +263,11 @@ def test_date_tagger_loads_via_system_persona_loader():
 
 def test_date_tagger_agents_json_block_resolves_recipient():
     """The date_tagger agents.json block must carry a notification target whose
-    recipient key resolves against the shared recipients map."""
+    recipient key exists in the shared recipients map. The id itself ships unset
+    (DP-328): an instance fills in its own copy."""
     cfg = json.loads((CONFIG_DIR / "agents.json").read_text())
     block = cfg["agents"][DATE_TAGGER_NAME]
     defaults = block["notification_defaults"]
     assert defaults["channel"] == "discord_dm"
     key = defaults["recipient"]
-    assert cfg["recipients"][key]["discord_user_id"]
+    assert "discord_user_id" in cfg["recipients"][key]

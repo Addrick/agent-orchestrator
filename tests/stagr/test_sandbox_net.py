@@ -181,7 +181,7 @@ async def test_web_access_needs_wan_on_and_sends_only_a_checked_host(node):
     assert ok["status"] == "ok"
     assert node.calls[-1] == [EGRESS_VERB, "stagr", "allow", "files.example.org"]
     before = len(node.calls)
-    for bad in ("10.0.0.70", "https://example.org", "example.org/x", "localhost", "a;b.com", ""):
+    for bad in ("192.0.2.70", "https://example.org", "example.org/x", "localhost", "a;b.com", ""):
         assert (await handler._request_web_access(bad, "x"))["status"] == "error", bad
     assert len(node.calls) == before
 
@@ -209,7 +209,7 @@ async def test_status_covers_both_boxes_and_a_dead_host_fails_alone(monkeypatch)
 
     class DeadHost:
         async def run(self, argv):
-            return SSHResult(255, "", "ssh: connect to host 10.0.0.74 port 22: No route to host")
+            return SSHResult(255, "", "ssh: connect to host 192.0.2.74 port 22: No route to host")
 
     pve = FakeNode()
     pve.on[("codr", "wan")] = True

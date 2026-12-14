@@ -248,10 +248,9 @@ KOBOLD_ADAPTER_HOST = os.environ.get("KOBOLD_ADAPTER_HOST", "0.0.0.0")
 # "server_id[/channel_id[/author_id]]", comma-separated; missing or "*"
 # components match anything at that level. Parsed by
 # src.origin.parse_operator_allowlist; matched against gateway-asserted ids
-# (unforgeable), never message content. Default is the operator's home server
-# (whole-server grant approved 2026-07-04, see memory task DP-277); set
-# OPERATOR_ALLOWLIST="" to lock Discord control commands off entirely.
-OPERATOR_ALLOWLIST = os.environ.get("OPERATOR_ALLOWLIST", "347812763093172225")
+# (unforgeable), never message content. Unset = no Discord origin is an
+# operator, so Discord control commands are refused.
+OPERATOR_ALLOWLIST = os.environ.get("OPERATOR_ALLOWLIST", "")
 
 # Channels where the bot passively logs content but does not reply unless prompted
 AMBIENT_LOGGING_CHANNELS = ["general", "random", "development"]
@@ -444,7 +443,7 @@ MEMORY_MAX_SUMMARIES_IN_CONTEXT = 5
 LTM_TOKENS_PER_ITEM = 500
 
 SEMANTIC_BACKEND = os.environ.get("SEMANTIC_BACKEND", "sqlite") # Literal["sqlite", "hindsight"]
-HINDSIGHT_URL = os.environ.get("HINDSIGHT_URL", "http://10.0.0.70:8888")
+HINDSIGHT_URL = os.environ.get("HINDSIGHT_URL", "http://localhost:8888")
 HINDSIGHT_LLM_MODEL = os.environ.get("HINDSIGHT_LLM_MODEL", "qwen2.5-32b")
 
 # Local SQLite state the Hindsight backend keeps alongside the remote service.
@@ -471,7 +470,7 @@ HINDSIGHT_DOC_SCOPE_DB = os.environ.get(
 # 40000 chars with max_tokens 41000 fits a 65536-token extractor.
 HINDSIGHT_RETAIN_CHUNK_SIZE = int(os.environ.get("HINDSIGHT_RETAIN_CHUNK_SIZE", "40000"))
 
-LOCAL_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://10.0.0.70:5001/v1")
+LOCAL_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://localhost:5001/v1")
 
 # Base URL of the optional kcpp-progress sidecar (services/kcpp-progress), which
 # serves live prompt-ingestion counters KoboldCPP exposes only on stdout. Empty
@@ -483,12 +482,7 @@ KOBOLD_PROGRESS_URL = os.environ.get("KOBOLD_PROGRESS_URL", "")
 # {"label", "url", "progress_url"?}; `progress_url` is that box's kcpp-progress
 # sidecar, so the ingest bar follows the swap. Any URL can still be typed in.
 # Parsed (and validated) by src/engine/providers/local_backend.py.
-DEFAULT_LOCAL_LLM_PRESETS = (
-    '[{"label": "ct101", "url": "http://10.0.0.72:5001", "progress_url": "http://10.0.0.72:5011"},'
-    ' {"label": "dt21", "url": "http://10.0.0.69:5001"},'
-    ' {"label": "omen", "url": "http://10.0.0.67:5099"}]'
-)
-LOCAL_LLM_PRESETS = os.environ.get("LOCAL_LLM_PRESETS", "") or DEFAULT_LOCAL_LLM_PRESETS
+LOCAL_LLM_PRESETS = os.environ.get("LOCAL_LLM_PRESETS", "") or "[]"
 # Where the portal's "Save" persists the chosen local backend (DP-438). Absent =
 # nothing saved; LOCAL_LLM_URL applies.
 LOCAL_BACKEND_FILE = os.environ.get("LOCAL_BACKEND_FILE", str(DATA_DIR / "local_backend.json"))
@@ -799,7 +793,7 @@ VOICE_VAD_SILENCE_MS = int(os.environ.get("VOICE_VAD_SILENCE_MS", "700"))
 # optional override: an override that is empty in production is a filter nobody
 # tests, and it re-creates direction two.
 PVE_TOOLS_ENABLED = os.environ.get("PVE_TOOLS_ENABLED", "False").lower() in ("true", "1", "yes", "on")
-PVE_SSH_HOST = os.environ.get("PVE_SSH_HOST", "10.0.0.71")
+PVE_SSH_HOST = os.environ.get("PVE_SSH_HOST", "")
 PVE_SSH_USER = os.environ.get("PVE_SSH_USER", "root")
 PVE_SSH_KEY = os.environ.get("PVE_SSH_KEY", "/run/secrets/pve_derpr")
 PVE_SSH_TIMEOUT = float(os.environ.get("PVE_SSH_TIMEOUT", "20"))
@@ -810,9 +804,9 @@ PVE_MODEL_HOST_VMID = os.environ.get("PVE_MODEL_HOST_VMID", "101,102,103")
 # services/sandbox-net/derpr-net-wrapper, which admits only the LAN switch
 # (`agent-net`) and its drift check. Same user, timeout and PVE_TOOLS_ENABLED
 # switch as the first; neither key reaches the other host.
-# `or`, not a get() default: SSHRunner falls back to PVE_SSH_* on an empty
-# value, so `PVE_NET_SSH_HOST=` would send LAN calls to the first host.
-PVE_NET_SSH_HOST = os.environ.get("PVE_NET_SSH_HOST") or "10.0.0.74"
+# Unset means not configured: SSHRunner refuses to run, and never falls back to
+# the first host (DP-328).
+PVE_NET_SSH_HOST = os.environ.get("PVE_NET_SSH_HOST", "")
 PVE_NET_SSH_KEY = os.environ.get("PVE_NET_SSH_KEY") or "/run/secrets/pve_derpr_net"
 
 # HuggingFace model provisioning (DP-265). Read-only HF Hub API searches plus a

@@ -1,6 +1,6 @@
 # `services/compute-sandbox` — the box side of `run_python` (DP-522)
 
-Lives on **stagr-vm** (VM201, `10.0.0.76`, on host `derpr`). derpr reaches it the way it
+Lives on **stagr-vm** (VM201, `STAGR_VM_IP`, on host `derpr`). derpr reaches it the way it
 reaches every stagr command: `OpencodeClient.run_shell` on stagr's `opencode serve`, as user
 `agent` (passwordless sudo). User-facing behaviour: `docs/user_guide.md`, "`run_python`".
 
@@ -20,8 +20,8 @@ same commit and redeploy this one.
 ## Deploying
 
 ```bash
-scp -i ~/.ssh/derpr-host services/compute-sandbox/derpr-compute agent@10.0.0.76:/tmp/
-ssh -i ~/.ssh/derpr-host agent@10.0.0.76 'sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin compute 2>/dev/null; sudo install -o root -g root -m 0755 /tmp/derpr-compute /usr/local/bin/derpr-compute && rm /tmp/derpr-compute'
+scp -i ~/.ssh/derpr-host services/compute-sandbox/derpr-compute agent@STAGR_VM_IP:/tmp/
+ssh -i ~/.ssh/derpr-host agent@STAGR_VM_IP 'sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin compute 2>/dev/null; sudo install -o root -g root -m 0755 /tmp/derpr-compute /usr/local/bin/derpr-compute && rm /tmp/derpr-compute'
 ```
 
 ## Verifying (run after every deploy)
@@ -29,7 +29,7 @@ ssh -i ~/.ssh/derpr-host agent@10.0.0.76 'sudo useradd --system --no-create-home
 Each must print what its comment says:
 
 ```bash
-ssh -i ~/.ssh/derpr-host agent@10.0.0.76 bash -s <<'EOF'
+ssh -i ~/.ssh/derpr-host agent@STAGR_VM_IP bash -s <<'EOF'
 echo 'print(2**100)' | sudo -n derpr-compute 10                                   # 1267650600228229401496703205376
 echo 'import socket; socket.create_connection(("1.1.1.1",80),3)' | sudo -n derpr-compute 10; echo "exit $?"   # error, exit 1
 echo 'import os; print(os.listdir("/home"))' | sudo -n derpr-compute 10           # PermissionError

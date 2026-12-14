@@ -11,3 +11,8 @@ recall*.md
 metrics*.md
 manual_review*.jsonl
 run.omen.log
+
+# real session text (DP-328); the copies live in the private notes repo
+fixtures.json
+bodies*.json
+*.stackdump

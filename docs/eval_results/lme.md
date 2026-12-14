@@ -71,7 +71,7 @@ Per-qtype across all rows:
 
 Re-ingested 3 m-tier qids with the **granite-4.1-8b-Q5_K_S** local LLM as the
 consolidation/extraction model, on the testing hindsight server
-`http://10.0.0.70:8890`. The comparison banks (`lme_m_{qid}` on production
+`http://CT100_IP:8890`. The comparison banks (`lme_m_{qid}` on production
 `8888`) were extracted with **qwen3-30b-a3b**. Note: the extraction model is
 the LLM Hindsight uses during consolidation to turn raw sessions into fact
 units — distinct from the gemini answer/judge model in `lme_judge`, which is

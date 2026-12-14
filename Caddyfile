@@ -11,9 +11,9 @@
 # publishes the app's plaintext port on host :5004 behind this proxy.
 {
     debug
-    default_sni 10.0.0.70
+    default_sni {$PORTAL_HOST:localhost}
 }
-10.0.0.70:5003, derpr-host:5003 {
+{$PORTAL_HOST:localhost}:5003 {
     tls internal
     reverse_proxy host.docker.internal:5004
 }

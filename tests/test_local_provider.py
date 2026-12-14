@@ -303,7 +303,7 @@ async def test_aclose_releases_the_client_and_is_idempotent():
 # --- URL normalization and dynamic client refresh (DP-435) --------------------
 
 @pytest.mark.parametrize("raw,expected", [
-    ("http://10.0.0.70:5001/v1", "http://10.0.0.70:5001"),
+    ("http://192.0.2.70:5001/v1", "http://192.0.2.70:5001"),
     ("http://http://127.0.0.1:18080/v1", "http://127.0.0.1:18080"),
     ("https://http://127.0.0.1:18080/v1", "https://127.0.0.1:18080"),
     ("127.0.0.1:18080/v1", "http://127.0.0.1:18080"),
@@ -342,8 +342,8 @@ async def test_get_local_client_refreshes_on_url_change(monkeypatch):
 from config import global_config  # noqa: E402
 from src.engine.providers import local_backend  # noqa: E402
 
-PRESETS = ('[{"label": "ct101", "url": "http://10.0.0.72:5001", "progress_url": "http://10.0.0.72:5011"},'
-           ' {"label": "dt21", "url": "http://10.0.0.69:5001"}]')
+PRESETS = ('[{"label": "ct101", "url": "http://192.0.2.72:5001", "progress_url": "http://192.0.2.72:5011"},'
+           ' {"label": "dt21", "url": "http://192.0.2.69:5001"}]')
 
 
 @pytest.fixture
@@ -376,9 +376,9 @@ def test_apply_overrides_env_and_drops_env_sidecar(env_backend):
 
 
 def test_apply_preset_url_inherits_label_and_sidecar(env_backend):
-    local_backend.apply("http://10.0.0.72:5001/v1")
+    local_backend.apply("http://192.0.2.72:5001/v1")
     backend, _ = local_backend.active()
-    assert (backend.label, backend.progress_url) == ("ct101", "http://10.0.0.72:5011")
+    assert (backend.label, backend.progress_url) == ("ct101", "http://192.0.2.72:5011")
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "http://", "HTTP://", "http://box:notaport", "http://bad host:5001",
@@ -390,21 +390,21 @@ def test_apply_rejects_non_urls(env_backend, bad):
 
 
 def test_save_persists_and_survives_restart(env_backend):
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     local_backend.save()
     assert local_backend.active()[1] == "saved"
     with open(global_config.LOCAL_BACKEND_FILE, encoding="utf-8") as f:
-        assert json.load(f)["url"] == "http://10.0.0.69:5001"
+        assert json.load(f)["url"] == "http://192.0.2.69:5001"
 
     local_backend._reset_for_tests()  # a restart: module state gone, file stays
     backend, source = local_backend.active()
-    assert (backend.url, backend.label, source) == ("http://10.0.0.69:5001", "dt21", "saved")
+    assert (backend.url, backend.label, source) == ("http://192.0.2.69:5001", "dt21", "saved")
 
 
 def test_temporary_beats_saved(env_backend):
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     local_backend.save()
-    local_backend.apply("http://10.0.0.72:5001")
+    local_backend.apply("http://192.0.2.72:5001")
     assert local_backend.active()[0].label == "ct101"
     assert local_backend.active()[1] == "temporary"
 
@@ -416,9 +416,9 @@ def test_save_without_temporary_is_noop(env_backend):
 
 
 def test_reset_clears_temporary_and_saved(env_backend):
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     local_backend.save()
-    local_backend.apply("http://10.0.0.72:5001")
+    local_backend.apply("http://192.0.2.72:5001")
     local_backend.reset()
     assert local_backend.active()[1] == "env"
     assert not os.path.exists(global_config.LOCAL_BACKEND_FILE)
@@ -441,7 +441,7 @@ def test_bad_presets_never_raise(monkeypatch, raw):
 def test_state_hides_sidecar_urls(env_backend):
     state = local_backend.state()
     assert state["source"] == "env" and state["url"] == "http://env-box:5001"
-    assert state["presets"][0] == {"label": "ct101", "url": "http://10.0.0.72:5001"}
+    assert state["presets"][0] == {"label": "ct101", "url": "http://192.0.2.72:5001"}
     assert "5011" not in json.dumps(state)
 
 
@@ -452,9 +452,9 @@ async def test_switch_retires_old_client_instead_of_closing_it(env_backend):
     engine = TextEngine()
     c1 = await get_local_client(engine)
     c1.close = AsyncMock()
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     c2 = await get_local_client(engine)
-    assert c2 is not c1 and str(c2.base_url).rstrip("/") == "http://10.0.0.69:5001/v1"
+    assert c2 is not c1 and str(c2.base_url).rstrip("/") == "http://192.0.2.69:5001/v1"
     c1.close.assert_not_awaited()
     assert engine.retired_local_clients == [c1]
 
@@ -463,12 +463,12 @@ async def test_switch_retires_old_client_instead_of_closing_it(env_backend):
     assert engine.retired_local_clients == []
 
 
-def test_shipped_default_presets_all_parse(monkeypatch):
-    """docs/testing.md: config that drives runtime behaviour is tested as
-    shipped. A typo in the default would be skipped silently, not raised."""
-    shipped = global_config.DEFAULT_LOCAL_LLM_PRESETS
-    monkeypatch.setattr(global_config, "LOCAL_LLM_PRESETS", shipped)
-    assert len(local_backend.presets()) == len(json.loads(shipped))
+@pytest.mark.parametrize("raw", ["", "[]"])
+def test_no_presets_configured_offers_none(monkeypatch, caplog, raw):
+    """No presets are shipped (DP-328): the switch offers none, without a warning."""
+    monkeypatch.setattr(global_config, "LOCAL_LLM_PRESETS", raw)
+    assert local_backend.presets() == []
+    assert not caplog.records
 
 
 def test_applying_the_env_url_keeps_its_sidecar(env_backend):
@@ -481,7 +481,7 @@ def test_applying_the_env_url_keeps_its_sidecar(env_backend):
 
 
 def test_reset_keeps_state_when_the_file_cannot_be_removed(env_backend, monkeypatch):
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     local_backend.save()
 
     def _denied(path):
@@ -509,11 +509,11 @@ async def test_url_spellings_httpx_normalizes_reuse_one_client(env_backend, url)
 @pytest.mark.asyncio
 async def test_switching_back_reuses_the_retired_client(env_backend):
     engine = TextEngine()
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     a = await get_local_client(engine)
-    local_backend.apply("http://10.0.0.72:5001")
+    local_backend.apply("http://192.0.2.72:5001")
     b = await get_local_client(engine)
-    local_backend.apply("http://10.0.0.69:5001")
+    local_backend.apply("http://192.0.2.69:5001")
     assert await get_local_client(engine) is a
     assert engine.retired_local_clients == [b]
     await engine.aclose()
