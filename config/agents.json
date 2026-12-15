@@ -61,7 +61,7 @@
             "auto_start": false,
             "notification_target": {"channel": "discord_channel", "recipient": null},
             "max_attempts": 3,
-            "max_turn_seconds": 604800,
+            "max_turn_seconds": 43200,
             "min_turn_seconds": 14400,
             "stall_seconds": 900,
             "check_timeout_seconds": 600,

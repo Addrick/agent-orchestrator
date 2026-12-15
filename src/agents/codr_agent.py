@@ -103,7 +103,7 @@ _POOL_HEADER_TIMEOUT_MS = 30 * 60 * 1000
 DEFAULTS: Dict[str, Any] = {
     "persona": "codr",
     "max_attempts": DEFAULT_MAX_ATTEMPTS,
-    "max_turn_seconds": 604800,
+    "max_turn_seconds": 43200,     # DP-546: 12 h (was one week, DP-480); a ticket can raise it with max_seconds
     # DP-530: a ticket's max_seconds can raise the limit but not cut it below this.
     # stagr set 35-60 min, and a third of attempts ended timed_out, often with the
     # work already committed (an overrun ends the ticket and skips the check).
