@@ -251,14 +251,21 @@ def strata_preset(mounts: Dict[str, str], tokens: List[str]) -> Dict[str, Any]:
     return doc if isinstance(doc, dict) else {}
 
 
-def docker_mount_source(tokens: List[str]) -> Optional[str]:
-    """The ``src=`` of a ``--mount type=bind,src=<file>.rad,…``."""
+def docker_mount_source(tokens: List[str], dst: Optional[str] = None) -> Optional[str]:
+    """The ``src=`` of the bind mount that holds the model.
+
+    With ``dst`` (the registry's ``model_mount_dst``), the mount whose target is
+    that path: Paiton mounts its weight-cache directory at ``/models/cache``
+    (DP-549). Without it, the ``--mount type=bind,src=<file>.rad,…``
+    Radiance's units carry.
+    """
     for i, token in enumerate(tokens):
         value = tokens[i + 1] if token == "--mount" and i + 1 < len(tokens) else (
             token[len("--mount="):] if token.startswith("--mount=") else "")
         fields = dict(p.split("=", 1) for p in value.split(",") if "=" in p)
         src = fields.get("src") or fields.get("source") or ""
-        if src.endswith(".rad"):
+        target = fields.get("dst") or fields.get("destination") or fields.get("target") or ""
+        if src and (target.rstrip("/") == dst.rstrip("/") if dst else src.endswith(".rad")):
             return src
     return None
 
@@ -273,11 +280,12 @@ def _engine_for(candidates: List[Dict[str, Any]], exe: str) -> Dict[str, Any]:
     return next((e for e in candidates if not e.get("exe_roots")), candidates[0])
 
 
-def _runs(source: str, tokens: List[str], mounts: Dict[str, str]) -> Dict[str, Any]:
+def _runs(engine: Dict[str, Any], tokens: List[str], mounts: Dict[str, str]) -> Dict[str, Any]:
     """What a unit's argv says it runs: ``model``, the ``extra`` paths it also
     needs, ``exe``, ``contextsize`` and ``quantkv``, each where it is stated."""
+    source = engine["model_source"]
     if source == "docker-mount":
-        return {"model": docker_mount_source(tokens)}
+        return {"model": docker_mount_source(tokens, engine.get("model_mount_dst"))}
     if source == "strata-preset":
         preset = strata_preset(mounts, tokens)
         args = [str(a) for a in preset.get("args") or []]
@@ -301,7 +309,7 @@ def describe(
     """One unit as a model row. ``problem`` says why it cannot be activated."""
     candidates = engines_for_unit(engines, vmid, unit["Id"])
     tokens = exec_tokens(unit.get("ExecStart", ""))
-    runs = _runs(candidates[0]["model_source"], tokens, mounts)
+    runs = _runs(candidates[0], tokens, mounts)
     model = runs["model"]
     engine = _engine_for(candidates, runs.get("exe", ""))
     row: Dict[str, Any] = {
@@ -326,6 +334,10 @@ def describe(
             row["problem"] = "its model file is missing"
         elif os.path.isfile(real):
             size += os.path.getsize(real)
+        elif os.path.isdir(real):  # a weight directory (Paiton, DP-549): its files, links not followed
+            for root, _, files in os.walk(real):
+                size += sum(os.path.getsize(p) for p in (os.path.join(root, f) for f in files)
+                            if os.path.isfile(p) and not os.path.islink(p))
     if _PATH_RE.fullmatch(model):
         row["file"] = posixpath.basename(model)
     row["size_bytes"] = size

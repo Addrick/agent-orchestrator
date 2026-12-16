@@ -516,7 +516,8 @@ def test_the_hold_off_defaults_to_the_quiet_window():
 
 @pytest.mark.parametrize("kw", [
     {"strata": False},  # kcpp on the R9700: cancel-on-disconnect and strata_checkpoint unverified there
-    {"radiance": True, "inflight": 1},
+    {"owned_by": "radiance", "inflight": 1},
+    {"owned_by": "vllm"},  # Paiton (DP-549): cancel-on-disconnect not yet measured
     {"strata": True, "inflight": 1},
     {"strata": True, "external_busy": True},
     {"strata": True, "healthy": False},
@@ -601,26 +602,26 @@ RADIANCE_METRICS = (b'# HELP vllm:num_requests_running Number of requests curren
     (0, 2, {"idle": 0, "queue": 2}),
 ])
 def test_radiance_load_reads_its_prometheus_gauges(running, waiting, perf):
-    assert ir.radiance_perf(RADIANCE_METRICS % (running, waiting)) == perf
+    assert ir.vllm_perf(RADIANCE_METRICS % (running, waiting)) == perf
 
 
 @pytest.mark.parametrize("text", [None, b"", b"<html>not metrics</html>"])
 def test_radiance_load_without_its_gauges_is_unknown(text):
-    assert ir.radiance_perf(text) is None
+    assert ir.vllm_perf(text) is None
 
 
 def test_radiance_is_recognised_and_takes_background_work_when_idle():
     """DP-533: Radiance 2.4.1 cancels within 0.5 s of a client closing (measured 2026-12-04)."""
     router = ir.Router([box("r9700")], MOVE, QUIET)
-    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.radiance_perf(RADIANCE_METRICS % (0, 0)))
-    assert router.primary.radiance is True and router.primary.strata is False
+    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (0, 0)))
+    assert router.primary.owned_by == "radiance" and router.primary.strata is False
     assert router.primary.healthy and router.primary.n_ctx == 262144
     assert router.admit_background(NOW) is router.primary
 
 
 def test_radiance_running_someone_elses_request_is_busy_and_takes_no_job():
     router = ir.Router([box("r9700")], MOVE, QUIET)
-    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.radiance_perf(RADIANCE_METRICS % (1, 0)))
+    router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (1, 0)))
     assert router.primary.external_busy is True
     assert router.admit_background(NOW) is None
 
@@ -629,7 +630,7 @@ def test_a_swap_off_radiance_stops_background_work_at_once():
     router = ir.Router([box("r9700")], MOVE, QUIET)
     router.note_poll(router.primary, {"data": [RADIANCE_ENTRY]}, None, perf={"idle": 1})
     router.note_poll(router.primary, {"data": [{"id": "koboldcpp/" + MODEL}]}, None, perf={"idle": 1})
-    assert router.primary.radiance is False
+    assert router.primary.owned_by is None
     assert router.admit_background(NOW) is None
 
 
@@ -646,10 +647,59 @@ def test_our_own_background_job_is_not_someone_elses_work():
     assert router.primary.external_busy is True
 
 
-def test_background_body_turns_off_strata_checkpoints():
-    sent = json.loads(ir.background_body(json.dumps({"messages": [], "strata_checkpoint": True}).encode()))
+def test_a_background_body_turns_off_strata_checkpoints():
+    sent = json.loads(ir.request_body(json.dumps({"messages": [], "strata_checkpoint": True}).encode(),
+                                      None, background=True))
     assert sent["strata_checkpoint"] is False
-    assert ir.background_body(b"not json") == b"not json"
+    assert ir.request_body(b"not json", MODEL, background=True) == b"not json"
+
+
+VLLM_ENTRY = {"id": "qwen4", "object": "model", "owned_by": "vllm", "max_model_len": 262144}
+
+
+def test_a_request_is_named_for_the_model_the_box_serves():
+    """DP-549: derpr sends "local"; vLLM 404s any id but its own and Paiton refuses an alias."""
+    sent = json.loads(ir.request_body(json.dumps({"model": "local", "messages": []}).encode(), "qwen4"))
+    assert sent["model"] == "qwen4"
+    background = json.loads(ir.request_body(json.dumps({"model": "local"}).encode(), "qwen4", background=True))
+    assert background == {"model": "qwen4", **ir.BACKGROUND_FIELDS}
+
+
+@pytest.mark.parametrize("raw, model", [
+    (json.dumps({"model": "qwen4", "messages": []}).encode(), "qwen4"),  # already right: not re-encoded
+    (json.dumps({"prompt": "hi"}).encode(), "qwen4"),  # names no model (kcpp's /api/v1/generate): left alone
+    (json.dumps({"model": "local"}).encode(), None),  # the box's model is unknown
+    (b"not json", "qwen4"),
+    (b"[1, 2]", "qwen4"),
+])
+def test_a_request_body_is_left_byte_for_byte_when_nothing_changes(raw, model):
+    assert ir.request_body(raw, model) is raw
+
+
+def test_a_vllm_box_is_recognised_reads_its_load_and_takes_no_background_work():
+    """Paiton vLLM (DP-549): load from the same gauges as Radiance, but no Hindsight jobs until measured."""
+    router = ir.Router([box("r9700")], MOVE, QUIET)
+    router.note_poll(router.primary, {"data": [VLLM_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (0, 0)))
+    assert router.primary.owned_by == "vllm" and router.primary.strata is False
+    assert router.primary.healthy and router.primary.model == "qwen4" and router.primary.n_ctx == 262144
+    assert router.primary.perf == {"idle": 1, "queue": 0}
+    assert router.admit_background(NOW) is None
+    router.note_poll(router.primary, {"data": [VLLM_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (1, 0)))
+    assert router.primary.external_busy is True
+    assert router.status()["backends"][0]["owned_by"] == "vllm"
+
+
+@pytest.mark.asyncio
+async def test_the_router_sends_each_box_its_own_model_id():
+    """End to end over sockets: the engine sees the polled id, not the client's placeholder."""
+    engine = JsonEngine()
+    async with Harness({"r9700": engine}) as h:
+        h.router.primary.model = h.router.expected_model = "qwen4"
+        raw = await h.fetch(json.dumps({"model": "local", "messages": [{"role": "user", "content": "hi"}]}).encode())
+        assert raw.startswith(b"HTTP/1.1 200 OK")
+        head, sent = engine.requests[0]
+        assert json.loads(sent)["model"] == "qwen4"
+        assert b"Content-Length: %d" % len(sent) in head
 
 
 def test_with_host_replaces_the_pools_host():
@@ -797,7 +847,7 @@ async def test_a_chat_that_falls_back_onto_a_background_box_preempts_its_job():
         dead = ir.Backend("dt21", "127.0.0.1", 1, healthy=True, model=MODEL)  # nothing listens on port 1
         client = _CapturingWriter()
         task = asyncio.ensure_future(ir.Server(h.router)._forward(
-            [dead, h.router.primary], [], ir.rewrite_head([b"POST /v1/chat/completions HTTP/1.1"], 0),
+            [dead, h.router.primary], [], [b"POST /v1/chat/completions HTTP/1.1"], b"",
             ir.Job("derpr", "chat", 0.0), b"/v1/chat/completions", asyncio.StreamReader(), client))
         bg_raw = await asyncio.wait_for(bg_reader.read(), 5)
         assert bg_raw.startswith(b"HTTP/1.1 503")

@@ -57,7 +57,7 @@ tierer='/usr/local/sbin/derpr-model-tier'
 # DP-538: every engine's model list, and the swap between them. `munit` admits
 # only the registry's unit families, so this verb cannot name another service.
 models='/usr/local/sbin/derpr-models'
-munit='^(koboldcpp|strata|radiance)(-[A-Za-z0-9._-]+)?\.service$'
+munit='^(koboldcpp|strata|radiance|paiton)(-[A-Za-z0-9._-]+)?\.service$'
 gbase='^[A-Za-z0-9._-]+\.gguf$'
 # DP-456 stagr web access; DP-465 per-box WAN.
 egress='/usr/local/sbin/derpr-egress'

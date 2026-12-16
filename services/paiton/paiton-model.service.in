@@ -1,0 +1,23 @@
+[Unit]
+Description=Paiton vLLM @@NAME@@ on :5001 (weights cache /srv/paiton/@@CACHE@@, DP-549)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# DP-421's guard, the same line as services/radiance/radiance-model.service.in: one R9700, one engine.
+ExecCondition=/bin/sh -c 'i=0; while :; do u=0; for f in /sys/class/drm/card[0-9]/device/mem_info_vram_used /sys/class/drm/card[0-9]/device/mem_info_gtt_used; do [ -r "$$f" ] && u=$$((u + $$(cat "$$f"))); done; [ "$$u" -lt 2147483648 ] && exit 0; i=$$((i + 1)); [ "$$i" -ge 10 ] && break; sleep 1; done; echo "r9700 busy: $$((u / 1048576)) MiB VRAM+GTT already held; not starting a second engine" >&2; exit 1'
+ExecStartPre=-/usr/bin/docker rm -f paiton
+# The image is pinned by digest. --offline: weights and kernels come only from the cache mount, never
+# the network. The image's own launcher (run-qwen4-35b.sh) builds this same docker command.
+ExecStart=/usr/bin/docker run --rm --name paiton --device /dev/kfd --device /dev/dri/renderD128 --group-add 993 --ipc host -p 5001:8000 --mount type=bind,src=/srv/paiton/@@CACHE@@,dst=/models/cache @@IMAGE@@ --offline @@ARGS@@
+ExecStop=/usr/bin/docker stop -t 30 paiton
+Restart=on-failure
+RestartSec=10
+# A start with changed settings compiles kernels for 5-6 minutes before it loads (their README).
+TimeoutStartSec=900
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

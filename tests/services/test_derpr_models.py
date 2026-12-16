@@ -25,6 +25,7 @@ KCPP = "koboldcpp-fable.service"
 ATOMIC = "strata-atomic.service"
 MAINLINE = "strata.service"
 RADIANCE = "radiance-qwen38.service"
+PAITON = "paiton-qwen4-35b-4bit.service"
 
 
 class FakeNode:
@@ -40,9 +41,14 @@ class FakeNode:
                 "strata-restore.service": self.unit("/opt/strata/strata-slot-persist restore"),
                 "ssh.service": self.unit("/usr/sbin/sshd", enabled=True, active=True),
             },
-            "103": {RADIANCE: self.unit(
-                "/usr/bin/docker run --rm --mount type=bind,src=/srv/models/rad/q.rad,"
-                "dst=/models/q.rad,readonly img --config /etc/radiance/q.yaml")},
+            "103": {
+                RADIANCE: self.unit(
+                    "/usr/bin/docker run --rm --mount type=bind,src=/srv/models/rad/q.rad,"
+                    "dst=/models/q.rad,readonly img --config /etc/radiance/q.yaml"),
+                PAITON: self.unit(
+                    "/usr/bin/docker run --rm --name paiton -p 5001:8000 --mount "
+                    "type=bind,src=/srv/paiton/qwen4-35b,dst=/models/cache img --weights 4bit --offline"),
+            },
         }
         self.calls: List[List[str]] = []
         self.wont_load: Set[str] = set()
@@ -72,6 +78,8 @@ class FakeNode:
         touch("models/qwen4/a-00001-of-00002.gguf")
         touch("models/qwen4/a-00002-of-00002.gguf")
         touch("models/rad/q.rad")
+        touch("models/paiton/qwen4-35b/hf/w.safetensors")
+        touch("models/paiton/qwen4-35b/runtime/k.bin")
         touch("models/strata/flash.gguf")
         (self.root / "models/strata/pack").mkdir()
         touch("models/strata/q4/atomic.json", preset(
@@ -84,7 +92,7 @@ class FakeNode:
         return {
             "101": {"/opt/koboldcpp/models": models},
             "102": {"/opt/models": models, "/opt/strata": f"{models}/strata"},
-            "103": {"/srv/models/rad": f"{models}/rad"},
+            "103": {"/srv/models/rad": f"{models}/rad", "/srv/paiton": f"{models}/paiton"},
         }[vmid]
 
     # -- what derpr_models.run() reaches
@@ -189,7 +197,11 @@ def test_every_engine_is_listed_including_stopped_cts(node):
     seed_snapshots(node)
     inv = inventory()
     rows = {m["unit"]: m for m in inv["models"]}
-    assert set(rows) == {KCPP, ATOMIC, MAINLINE, RADIANCE}
+    assert set(rows) == {KCPP, ATOMIC, MAINLINE, RADIANCE, PAITON}
+    # DP-549: the model is the weight-cache directory mounted at the registry's model_mount_dst.
+    assert {k: rows[PAITON][k] for k in ("name", "engine", "host_vmid", "port", "file", "size_bytes")} == {
+        "name": "qwen4-35b-4bit", "engine": "paiton", "host_vmid": "103", "port": 5001,
+        "file": "qwen4-35b", "size_bytes": 20}
     assert rows[ATOMIC] == {
         "name": "atomic", "unit": ATOMIC, "engine": "strata-q4lite", "host_vmid": "102",
         "state": "active", "enabled": True, "port": 5001, "contextsize": 262144, "quantkv": 1,
@@ -263,6 +275,22 @@ def test_swap_across_cts_stops_one_and_starts_the_other(node):
     assert node.serving() == [("103", RADIANCE)]
     # CT102's model stays enabled, so it comes back if that CT is started.
     assert node.units["102"][ATOMIC]["enabled"] is True
+
+
+def test_paiton_and_radiance_share_ct103_one_at_a_time(node):
+    """DP-549: both bind :5001 in CT103, so activating one stops the other."""
+    seed_snapshots(node)
+    assert activate("103", RADIANCE)["state"] == "done"
+    doc = activate("103", PAITON)
+    assert doc["state"] == "done", doc
+    assert node.serving() == [("103", PAITON)]
+    assert node.units["103"][RADIANCE]["enabled"] is False
+
+
+def test_a_mount_without_the_model_target_names_no_model():
+    tokens = "docker run --mount type=bind,src=/srv/paiton/x,dst=/elsewhere img".split()
+    assert dm.docker_mount_source(tokens, "/models/cache") is None
+    assert dm.docker_mount_source(tokens) is None  # not a .rad either
 
 
 def test_a_model_that_will_not_load_is_rolled_back(node):

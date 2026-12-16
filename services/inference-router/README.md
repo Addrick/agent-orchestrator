@@ -13,12 +13,17 @@ subagents. User-facing behaviour: `docs/user_guide.md`, "More than one server be
 | `inference_router.py` | `/opt/configs/derpr/inference_router.py` | The router, standard library only. |
 | `r9700-lb.conf` | `/opt/configs/derpr/r9700-lb.conf` | CT101/CT102/CT103 failover for the one R9700. Unchanged job, now behind the router on loopback. CT103 (DP-533) runs Radiance in docker, the R9700 default since 2026-12-04. |
 
-**Radiance (CT103, DP-533)** is recognised by `owned_by: "radiance"` in `/v1/models`. Its `/metrics` is
-Prometheus text, so the router reads its load from the `vllm:num_requests_running` / `_waiting` gauges
-(`radiance_perf`, kcpp's `idle` shape) instead of Strata's `engine` block. It cancels a request within
-0.5 s of the client closing, stream or not (measured 2026-12-04), so it takes background jobs like
-Strata. Radiance routes on the request's `model` id and 404s an unknown one, so its config lists
-`local` (what derpr and codr send) as an alias.
+**vLLM-shaped servers in CT103: Radiance (DP-533) and Paiton vLLM (DP-549)** are recognised by
+`owned_by` in `/v1/models` (`VLLM_OWNERS`: `"radiance"`, `"vllm"`). Their `/metrics` is Prometheus
+text, so the router reads their load from the `vllm:num_requests_running` / `_waiting` gauges
+(`vllm_perf`, kcpp's `idle` shape) instead of Strata's `engine` block. Only those in `BACKGROUND_OWNERS`
+take background jobs. Radiance is in it because it cancels a request within 0.5 s of the client closing,
+stream or not (measured 2026-12-04). Paiton is not, until the same measurement is made.
+
+**The router names the model (DP-549).** derpr and codr send `model: "local"`. Radiance lists that as an
+alias, but vLLM 404s any id but its own and the Paiton image refuses `--served-model-name`. So
+`request_body` sets a generation request's `model` to the polled id of the box it goes to, per box on
+failover, and only when the body names a model. A body that needs no change is passed on byte for byte.
 
 ## Why not nginx
 
@@ -50,7 +55,7 @@ Hindsight's nginx pool (`hindsight-kobold-proxy`, CT100 `/opt/configs/hindsight/
 `CT100_IP:<ROUTER_BACKGROUND_PORT>` as one more worker. On that port:
 
 - A job runs only on a background box that is **running Strata or Radiance** (Strata: its `/metrics` has an `engine` block; Radiance: `owned_by` in `/v1/models`, cancel-on-disconnect measured 2026-12-04; kcpp's
-  cancel-on-disconnect is unverified), has no chat in flight or queued, runs no other job, and has had no chat for
+  and Paiton vLLM's cancel-on-disconnect is unverified), has no chat in flight or queued, runs no other job, and has had no chat for
   the hold-off. When chat is in the way: **503 at once, never held behind chat.** nginx then gives the job to the
   next worker, and Hindsight's startup LLM probe (fail-open, capped at 10 s in 1.2.0) is never slowed by chat.
 - **Jobs queue behind jobs (DP-524).** When the only thing in the way is another background job, the new one waits

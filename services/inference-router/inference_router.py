@@ -54,10 +54,14 @@ BACKGROUND_SETTLE_S = 2.0
 # Sent with every background request: Strata keeps no conversation checkpoint for the call, so
 # a burst of Hindsight jobs cannot evict a parked chat (measured 2026-11-04, DP-405B).
 BACKGROUND_FIELDS = {"strata_checkpoint": False}
-# Radiance (DP-533) has no JSON /metrics: its load is two vLLM-style Prometheus gauges. Radiance
-# 2.4.1 cancels a request within 0.5 s of its client closing, stream or not (measured 2026-12-04),
-# and ignores strata_checkpoint, so it may take background work like Strata.
-RADIANCE_LOAD = re.compile(rb"^vllm:num_requests_(running|waiting)\{[^}]*\} (\S+)\s*$", re.M)
+# vLLM-shaped servers, told apart by /v1/models' owned_by: Radiance (DP-533) and vLLM itself (Paiton,
+# DP-549). Neither has a JSON /metrics: their load is two vLLM Prometheus gauges.
+VLLM_OWNERS = frozenset({"radiance", "vllm"})
+VLLM_LOAD = re.compile(rb"^vllm:num_requests_(running|waiting)\{[^}]*\} (\S+)\s*$", re.M)
+# Of those, the ones measured to cancel on disconnect and to ignore strata_checkpoint, so they may take
+# background work like Strata. Radiance 2.4.1: within 0.5 s of its client closing, stream or not
+# (2026-12-04). Paiton vLLM joins only once it has been measured the same way (DP-549).
+BACKGROUND_OWNERS = frozenset({"radiance"})
 # Who a request is for, for the portal statusline (DP-499). A client names itself in this header
 # (derpr sends the persona, codr's opencode config sends "codr"); otherwise the background
 # listener's work is Hindsight's and anything else is shown as the caller's address.
@@ -110,13 +114,13 @@ class Backend:
     last_active: float = float("-inf")  # chat only: background jobs hold no conversation
     seen: "OrderedDict[str, int]" = field(default_factory=OrderedDict)  # prefix hash -> prefix chars
     strata: bool = False  # cancels on disconnect and honours strata_checkpoint: may take background work
-    radiance: bool = False  # cancels on disconnect too (DP-533): may take background work
+    owned_by: Optional[str] = None  # /v1/models' owned_by: VLLM_OWNERS mark a vLLM-shaped server
     background: Optional[asyncio.Event] = None  # set while a background job runs here; set() preempts it
     background_ended: float = float("-inf")
     jobs: list[Job] = field(default_factory=list)  # chat and background requests running here now
     metrics: Optional[dict[str, Any]] = None  # last /metrics sample (Strata), trimmed to STATUS_METRICS_KEYS
     perf: Optional[dict[str, Any]] = None  # last /api/extra/perf sample, for a box with no Strata metrics
-    # (on Radiance, its Prometheus load gauges in the same `idle` shape: radiance_perf)
+    # (on a vLLM-shaped server, its Prometheus load gauges in the same `idle` shape: vllm_perf)
 
     @property
     def idle(self) -> bool:
@@ -233,7 +237,8 @@ class Router:
 
     def _chat_free(self, backend: Backend, now: float) -> bool:
         """Whether chat leaves this box to background work: none in flight, and none for the hold-off."""
-        return (backend.name in self.background_names and backend.healthy and (backend.strata or backend.radiance)
+        return (backend.name in self.background_names and backend.healthy
+                and (backend.strata or backend.owned_by in BACKGROUND_OWNERS)
                 and backend.idle
                 and now - backend.last_active >= self.holdoff_s)
 
@@ -293,7 +298,8 @@ class Router:
             if backend.poll_failures >= POLL_FAILURES_DOWN:
                 backend.healthy = False
                 backend.external_busy = False
-                backend.strata = backend.radiance = False
+                backend.strata = False
+                backend.owned_by = None
                 backend.metrics = backend.perf = None
             return
         backend.poll_failures = 0
@@ -303,7 +309,7 @@ class Router:
         backend.healthy = backend.model_status in (None, "loaded")
         backend.model = entry.get("id")
         backend.n_ctx = (entry.get("meta") or {}).get("n_ctx") or entry.get("max_model_len")
-        backend.radiance = entry.get("owned_by") == "radiance"
+        backend.owned_by = entry.get("owned_by")
         if backend is self.primary and backend.healthy:
             self.expected_model = backend.model
         ours = (backend.inflight > 0 or backend.background is not None
@@ -329,7 +335,7 @@ class Router:
         backend.perf = perf if not backend.strata and isinstance(perf, dict) and "idle" in perf else None
         live = (metrics or {}).get("live") or {}
         # Strata reports its run state; kcpp has no /metrics, but its perf says idle 0 while generating,
-        # and so does radiance_perf.
+        # and so does vllm_perf.
         reported_busy = (live.get("state", "idle") not in ("idle", "unloaded")
                          or (backend.perf is not None and backend.perf.get("idle") == 0))
         backend.external_busy = not ours and reported_busy
@@ -345,7 +351,7 @@ class Router:
             "backends": [{
                 "name": b.name, "url": f"http://{b.host}:{b.port}", "healthy": b.healthy, "model": b.model,
                 "n_ctx": b.n_ctx, "inflight": b.inflight, "external_busy": b.external_busy,
-                "strata": b.strata, "radiance": b.radiance, "background_running": b.background is not None,
+                "strata": b.strata, "owned_by": b.owned_by, "background_running": b.background is not None,
                 "idle_s": None if b.last_active == float("-inf") else round(now - b.last_active, 1),
                 "primary": b is self.primary,
                 # "down": cannot answer. "unloaded": answers, but its model is not loaded (lazy).
@@ -398,16 +404,28 @@ def with_host(head_lines: Sequence[bytes], host: str) -> list[bytes]:
     return lines[:1] + [b"Host: " + host.encode()] + lines[1:]
 
 
-def background_body(body: bytes) -> bytes:
-    """Mark a background request as one Strata must not keep as a conversation."""
+def request_body(body: bytes, model: Optional[str], background: bool = False) -> bytes:
+    """The body as this box must get it: named for the model it serves, and marked if background work.
+
+    Clients send a placeholder id (derpr and codr send "local"). A vLLM server 404s any id but its own,
+    and the Paiton image refuses an alias (DP-549), so a request that names a model is renamed to the
+    box's polled id. A background request is marked as one Strata must not keep as a conversation.
+    The body is re-encoded only when something changes.
+    """
     try:
         payload = json.loads(body)
     except ValueError:
         return body  # the server's 400 says more than ours would
     if not isinstance(payload, dict):
         return body
-    payload.update(BACKGROUND_FIELDS)
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    changed = False
+    if model and "model" in payload and payload["model"] != model:
+        payload["model"] = model
+        changed = True
+    if background:
+        payload.update(BACKGROUND_FIELDS)
+        changed = True
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8") if changed else body
 
 
 async def _read_all(reader: asyncio.StreamReader) -> bytes:
@@ -656,7 +674,7 @@ class Server:
         if not order:
             _respond(writer, b"503 Service Unavailable", {"error": "no inference server is up"})
             return
-        await self._forward(order, chain, rewrite_head(lines, len(body)) + body, job, target, reader, writer)
+        await self._forward(order, chain, lines, body, job, target, reader, writer)
 
     async def _hold(
         self, body: bytes, reader: asyncio.StreamReader, job: Optional[Job] = None,
@@ -737,7 +755,7 @@ class Server:
         preempt = backend.background = asyncio.Event()
         job = Job(requester, "background", time.monotonic(), len(body))
         backend.jobs.append(job)
-        payload = background_body(body)
+        payload = request_body(body, backend.model, background=True)
         request = rewrite_head(with_host(lines, upstream_host(backend)), len(payload)) + payload
         upstream_writer = None
         tasks: list[asyncio.Future[Any]] = []
@@ -778,10 +796,13 @@ class Server:
             router.wake()
 
     async def _forward(
-        self, order: list[Backend], chain: list[tuple[str, int]], request: bytes, job: Optional[Job], target: bytes,
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
+        self, order: list[Backend], chain: list[tuple[str, int]], lines: list[bytes], body: bytes,
+        job: Optional[Job], target: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
     ) -> None:
         for backend in order:
+            # Each box gets a generation named for its own model: a fallback box may serve another id.
+            payload = request_body(body, backend.model) if job is not None else body
+            request = rewrite_head(lines, len(payload)) + payload
             sent = await self._dispatch(backend, chain, request, job, target, reader, writer)
             if sent:
                 return
@@ -855,9 +876,9 @@ async def _get_json(backend: Backend, path: str) -> Optional[dict[str, Any]]:
     return parsed if isinstance(parsed, dict) else None
 
 
-def radiance_perf(text: Optional[bytes]) -> Optional[dict[str, Any]]:
-    """Radiance's load gauges as kcpp's perf `idle` (1 = nothing running or waiting), or None."""
-    found = {kind.decode(): value for kind, value in RADIANCE_LOAD.findall(text or b"")}
+def vllm_perf(text: Optional[bytes]) -> Optional[dict[str, Any]]:
+    """A vLLM-shaped server's load gauges as kcpp's perf `idle` (1 = nothing running or waiting), or None."""
+    found = {kind.decode(): value for kind, value in VLLM_LOAD.findall(text or b"")}
     try:
         running, waiting = float(found["running"]), float(found.get("waiting", 0))
     except (KeyError, ValueError):
@@ -891,9 +912,9 @@ async def poll_backend(router: Router, backend: Backend) -> None:
     models = await _get_json(backend, "/v1/models")
     metrics: Optional[dict[str, Any]] = None
     perf: Optional[dict[str, Any]] = None
-    if (_first_model(models) or {}).get("owned_by") == "radiance":
-        # Radiance's /metrics is Prometheus text, and it has no perf route (DP-533).
-        perf = radiance_perf(await _get_body(backend, "/metrics"))
+    if (_first_model(models) or {}).get("owned_by") in VLLM_OWNERS:
+        # Its /metrics is Prometheus text, and it has no perf route (Radiance DP-533, vLLM DP-549).
+        perf = vllm_perf(await _get_body(backend, "/metrics"))
     elif models:
         metrics = await _get_json(backend, "/metrics")
         # kcpp has no JSON /metrics; its perf counters stand in for the statusline (DP-499). A
