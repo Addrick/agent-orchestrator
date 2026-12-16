@@ -30,8 +30,32 @@ within 0.5 s of a disconnect, direct and through the router (measured 2026-12-16
 **Closed kernels.** The plugin's Python is readable but its kernels are 455 prebuilt `.so` files.
 A static scan of the pinned image (DP-548) found no telemetry: vLLM's usage stats are off
 (`VLLM_NO_USAGE_STATS=1`), the launcher forces Hugging Face offline, and no `.so` imports a
-networking call. Outbound traffic from CT103 is still meant to be blocked at the Proxmox firewall
-(the `services/egress/` pattern).
+networking call. A runtime capture on CT103's veth during tool and reasoning requests (2026-12-16)
+saw it send nothing but replies to its callers. Outbound traffic is blocked anyway, below.
+
+## Firewall (DP-549)
+
+CT103's `net0` has `firewall=1`. The rules cover all of CT103, so Radiance too. Both run offline.
+`/etc/pve/firewall/103.fw`:
+
+```
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: DROP
+
+[RULES]
+IN ACCEPT -source CT100_IP -p tcp -dport 5001 -log nolog # CT100 inference router
+IN ACCEPT -source GPU_NODE_IP -p tcp -dport 5001 -log nolog # node: derpr-models readiness poll
+IN ACCEPT -source LAN_ROUTER_IP -p icmp -icmp-type echo-request -log nolog # router DHCP ping-check
+|GROUP r9700-wan # TOGGLE wan
+```
+
+The group, in `cluster.fw`, is `110.fw`'s outbound set: DNS to the LAN router, RFC1918, link-local and
+all IPv6 dropped, then 443 and 80 accepted. A leading `|` disables a line, the `agent-net` convention.
+For a `docker pull` or `--download-only`, remove the `|`, wait for `pve-firewall` to apply it (about
+10 s), and put it back afterwards. Nothing else in CT103 reaches the network: a direct request from
+any other LAN host to `:5001` is dropped, so benchmarks go through the router.
 
 ## Install
 
