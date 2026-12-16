@@ -60,8 +60,9 @@ VLLM_OWNERS = frozenset({"radiance", "vllm"})
 VLLM_LOAD = re.compile(rb"^vllm:num_requests_(running|waiting)\{[^}]*\} (\S+)\s*$", re.M)
 # Of those, the ones measured to cancel on disconnect and to ignore strata_checkpoint, so they may take
 # background work like Strata. Radiance 2.4.1: within 0.5 s of its client closing, stream or not
-# (2026-12-04). Paiton vLLM joins only once it has been measured the same way (DP-549).
-BACKGROUND_OWNERS = frozenset({"radiance"})
+# (2026-12-04). Paiton vLLM r2.4 (owned_by "vllm"): within 0.5 s, direct and through this router, and it
+# accepts an unknown strata_checkpoint field (2026-12-16, DP-549).
+BACKGROUND_OWNERS = frozenset({"radiance", "vllm"})
 # Who a request is for, for the portal statusline (DP-499). A client names itself in this header
 # (derpr sends the persona, codr's opencode config sends "codr"); otherwise the background
 # listener's work is Hindsight's and anything else is shown as the caller's address.

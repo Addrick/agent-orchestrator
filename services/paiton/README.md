@@ -23,9 +23,9 @@ serves (DP-549), so no alias is needed. Options the unit may pass: `--weights 3b
 `--prefix-cache`, `--exact-prefill`, `--max-model-len N`, `--max-num-seqs N`, `--thinking on|off`
 (the image's README lists them all).
 
-**Not for Hindsight yet.** The router sends background jobs only to engines measured to cancel a
-generation when the caller hangs up (`BACKGROUND_OWNERS`). Paiton (`owned_by: "vllm"`) joins once
-that is measured.
+**Takes Hindsight jobs.** The router sends background jobs only to engines measured to cancel a
+generation when the caller hangs up (`BACKGROUND_OWNERS`). Paiton (`owned_by: "vllm"`) frees its slot
+within 0.5 s of a disconnect, direct and through the router (measured 2026-12-16), so it is in the set.
 
 **Closed kernels.** The plugin's Python is readable but its kernels are 455 prebuilt `.so` files.
 A static scan of the pinned image (DP-548) found no telemetry: vLLM's usage stats are off

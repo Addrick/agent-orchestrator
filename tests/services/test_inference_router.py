@@ -517,7 +517,7 @@ def test_the_hold_off_defaults_to_the_quiet_window():
 @pytest.mark.parametrize("kw", [
     {"strata": False},  # kcpp on the R9700: cancel-on-disconnect and strata_checkpoint unverified there
     {"owned_by": "radiance", "inflight": 1},
-    {"owned_by": "vllm"},  # Paiton (DP-549): cancel-on-disconnect not yet measured
+    {"owned_by": "vllm", "inflight": 1},
     {"strata": True, "inflight": 1},
     {"strata": True, "external_busy": True},
     {"strata": True, "healthy": False},
@@ -676,14 +676,14 @@ def test_a_request_body_is_left_byte_for_byte_when_nothing_changes(raw, model):
     assert ir.request_body(raw, model) is raw
 
 
-def test_a_vllm_box_is_recognised_reads_its_load_and_takes_no_background_work():
-    """Paiton vLLM (DP-549): load from the same gauges as Radiance, but no Hindsight jobs until measured."""
+def test_a_vllm_box_is_recognised_reads_its_load_and_takes_background_work_when_idle():
+    """Paiton vLLM (DP-549): load from the same gauges as Radiance; cancels within 0.5 s (measured 2026-12-16)."""
     router = ir.Router([box("r9700")], MOVE, QUIET)
     router.note_poll(router.primary, {"data": [VLLM_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (0, 0)))
     assert router.primary.owned_by == "vllm" and router.primary.strata is False
     assert router.primary.healthy and router.primary.model == "qwen4" and router.primary.n_ctx == 262144
     assert router.primary.perf == {"idle": 1, "queue": 0}
-    assert router.admit_background(NOW) is None
+    assert router.admit_background(NOW) is router.primary
     router.note_poll(router.primary, {"data": [VLLM_ENTRY]}, None, perf=ir.vllm_perf(RADIANCE_METRICS % (1, 0)))
     assert router.primary.external_busy is True
     assert router.status()["backends"][0]["owned_by"] == "vllm"
