@@ -298,6 +298,15 @@ def test_the_boot_ct_follows_an_activation_even_without_a_ct_start(node):
     assert Path(dm.LAST_CT_FILE).read_text(encoding="utf-8") == "102\n"
 
 
+def test_an_unwritable_boot_record_does_not_end_the_activation(node, monkeypatch, tmp_path):
+    """The other CT is already down when the boot record is written: an OSError there must
+    not crash the job before the unit starts, leaving :5001 dark with no rollback."""
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setattr(dm, "LAST_CT_FILE", str(blocker / "last-ct"))
+    assert activate("102", MAINLINE)["state"] == "done"
+
+
 def test_a_mount_without_the_model_target_names_no_model():
     tokens = "docker run --mount type=bind,src=/srv/paiton/x,dst=/elsewhere img".split()
     assert dm.docker_mount_source(tokens, "/models/cache") is None

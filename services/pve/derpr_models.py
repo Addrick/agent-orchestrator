@@ -136,12 +136,19 @@ def write_json(path: str, doc: Dict[str, Any]) -> None:
 
 
 def record_last_ct(vmid: str) -> None:
-    """Boot into ``vmid`` after a node restart; renamed into place like the hookscript does."""
-    os.makedirs(os.path.dirname(LAST_CT_FILE), exist_ok=True)
-    tmp = f"{LAST_CT_FILE}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(f"{vmid}\n")
-    os.replace(tmp, LAST_CT_FILE)
+    """Boot into ``vmid`` after a node restart; renamed into place like the hookscript does.
+
+    Best effort: by now the other CT is already down, and a failure here must not end the
+    activation without its start or rollback.
+    """
+    try:
+        os.makedirs(os.path.dirname(LAST_CT_FILE), exist_ok=True)
+        tmp = f"{LAST_CT_FILE}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(f"{vmid}\n")
+        os.replace(tmp, LAST_CT_FILE)
+    except OSError as e:
+        log(f"could not record CT {vmid} in {LAST_CT_FILE}: {e}")
 
 
 # -- registry ----------------------------------------------------------------
