@@ -8,7 +8,7 @@
         "temperature": null,
         "top_p": null,
         "top_k": null,
-        "max_tokens": 8192
+        "max_tokens": 32768
       },
       "history_messages": 40,
       "max_tool_calls": 40,
