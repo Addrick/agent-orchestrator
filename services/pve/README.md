@@ -134,7 +134,9 @@ A stopped container's models come from `/var/lib/derpr-models/units-<vmid>.json`
 time the container is read while running. On a fresh node, start each inference container once
 and run `derpr-models list`. The GPU guard keeps its model from loading beside the live one.
 That start also records it as the container to boot after a node restart, so put
-`/var/lib/r9700/last-ct` back afterwards.
+`/var/lib/r9700/last-ct` back afterwards. An activation writes that file too (DP-549): the CT
+hookscript records only CT starts, so a swap inside a container that was already running
+would otherwise boot the previous container.
 
 `derpr-models` reads `JOBS_DIR` and `DERPR_CALLBACK_URL` from `/etc/default/derpr-model-install`.
 `journalctl -t derpr-models` has every swap, failure and rollback.

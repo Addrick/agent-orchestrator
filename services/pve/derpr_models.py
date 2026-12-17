@@ -67,6 +67,9 @@ JOBS_DIR = _ENV.get("JOBS_DIR", "/srv/archive/.jobs")
 STATE_DIR = _ENV.get("MODELS_STATE_DIR", "/var/lib/derpr-models")
 CALLBACK_URL = _ENV.get("DERPR_CALLBACK_URL", "")
 SYSFS_GLOB = _ENV.get("GPU_SYSFS_GLOB", "/sys/class/drm/card*/device")
+#: The CT r9700-lastused.service starts on boot. The CT hookscript writes it only on a CT
+#: start, so a swap inside an already-running CT has to write it here (DP-549).
+LAST_CT_FILE = _ENV.get("LAST_CT_FILE", "/var/lib/r9700/last-ct")
 
 SERVE_PORT = 5001
 #: The DP-421 ExecCondition's own threshold: above it a unit refuses to start.
@@ -130,6 +133,22 @@ def write_json(path: str, doc: Dict[str, Any]) -> None:
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     os.replace(tmp, path)
+
+
+def record_last_ct(vmid: str) -> None:
+    """Boot into ``vmid`` after a node restart; renamed into place like the hookscript does.
+
+    Best effort: by now the other CT is already down, and a failure here must not end the
+    activation without its start or rollback.
+    """
+    try:
+        os.makedirs(os.path.dirname(LAST_CT_FILE), exist_ok=True)
+        tmp = f"{LAST_CT_FILE}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(f"{vmid}\n")
+        os.replace(tmp, LAST_CT_FILE)
+    except OSError as e:
+        log(f"could not record CT {vmid} in {LAST_CT_FILE}: {e}")
 
 
 # -- registry ----------------------------------------------------------------
@@ -557,6 +576,7 @@ class Activation:
                 raise StepFailed("start", "ct_would_not_start")
         if not wait_for(lambda: read_units(self.engines, vmid) is not None, CT_BOOT_WAIT_S):
             raise StepFailed("start", "ct_not_ready")
+        record_last_ct(vmid)
 
     def stop_units(self, vmid: str, keep: str) -> None:
         """Stop and disable every other unit on ``vmid`` that could take :5001.

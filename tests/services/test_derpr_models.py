@@ -154,6 +154,7 @@ def node(tmp_path, monkeypatch) -> FakeNode:
     monkeypatch.setattr(dm, "REGISTRY", str(PVE / "engines.json"))
     monkeypatch.setattr(dm, "JOBS_DIR", str(tmp_path / "jobs"))
     monkeypatch.setattr(dm, "STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(dm, "LAST_CT_FILE", str(tmp_path / "r9700" / "last-ct"))
     monkeypatch.setattr(dm, "CALLBACK_URL", "")
     monkeypatch.setattr(dm, "POLL_S", 0.0)
     monkeypatch.setattr(dm, "GPU_RELEASE_WAIT_S", 0.0)
@@ -285,6 +286,25 @@ def test_paiton_and_radiance_share_ct103_one_at_a_time(node):
     assert doc["state"] == "done", doc
     assert node.serving() == [("103", PAITON)]
     assert node.units["103"][RADIANCE]["enabled"] is False
+
+
+def test_the_boot_ct_follows_an_activation_even_without_a_ct_start(node):
+    """DP-549: the hookscript records a CT only when it starts. A swap into an already-running
+    CT left last-ct naming the CT just shut down, so a node reboot brought the old model back."""
+    Path(dm.LAST_CT_FILE).parent.mkdir(parents=True)
+    Path(dm.LAST_CT_FILE).write_text("101\n", encoding="utf-8")
+    assert activate("102", MAINLINE)["state"] == "done"
+    assert not any(c[:2] == ["pct", "start"] for c in node.calls)
+    assert Path(dm.LAST_CT_FILE).read_text(encoding="utf-8") == "102\n"
+
+
+def test_an_unwritable_boot_record_does_not_end_the_activation(node, monkeypatch, tmp_path):
+    """The other CT is already down when the boot record is written: an OSError there must
+    not crash the job before the unit starts, leaving :5001 dark with no rollback."""
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setattr(dm, "LAST_CT_FILE", str(blocker / "last-ct"))
+    assert activate("102", MAINLINE)["state"] == "done"
 
 
 def test_a_mount_without_the_model_target_names_no_model():

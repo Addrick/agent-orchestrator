@@ -18,7 +18,7 @@ subagents. User-facing behaviour: `docs/user_guide.md`, "More than one server be
 text, so the router reads their load from the `vllm:num_requests_running` / `_waiting` gauges
 (`vllm_perf`, kcpp's `idle` shape) instead of Strata's `engine` block. Only those in `BACKGROUND_OWNERS`
 take background jobs. Radiance is in it because it cancels a request within 0.5 s of the client closing,
-stream or not (measured 2026-12-04). Paiton is not, until the same measurement is made.
+stream or not (measured 2026-12-04). Paiton joined on 2026-12-16 after the same measurement (DP-549).
 
 **The router names the model (DP-549).** derpr and codr send `model: "local"`. Radiance lists that as an
 alias, but vLLM 404s any id but its own and the Paiton image refuses `--served-model-name`. So
