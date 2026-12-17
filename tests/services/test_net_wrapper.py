@@ -21,6 +21,7 @@ from config import global_config
 from src.proxmox.container_logs import ContainerLogsHandler
 from src.proxmox.artifacts import NET_NODE_ARTIFACTS, NET_SERVICES_DIR, check_node_artifacts
 from src.proxmox.ssh import SSHResult
+from src.proxmox.taskboard import start_taskboard
 from src.stagr.handler import StagrToolHandler
 
 _BASH = shutil.which("bash")
@@ -65,7 +66,7 @@ class NetRecorder:
     async def run(self, argv: Sequence[str]) -> SSHResult:
         a = list(argv)
         self.calls.append(a)
-        if a[0] in ("sha256sum", "/usr/local/sbin/derpr-docker-logs"):
+        if a[0] in ("sha256sum", "/usr/local/sbin/derpr-docker-logs", "pct"):
             return SSHResult(0, "", "")
         if a[3] in ("on", "off"):
             self.on[a[1]] = a[3] == "on"
@@ -99,6 +100,7 @@ def emitted(monkeypatch) -> List[List[str]]:
         await logs._list_containers()
         await logs._container_logs("prod-zammad-nginx-1")
         await logs._container_logs("zammad_webhook_proxy", "5000")
+        assert await start_taskboard(net)  # type: ignore[arg-type]
         await check_node_artifacts(net, NET_SERVICES_DIR, NET_NODE_ARTIFACTS)  # type: ignore[arg-type]
 
     asyncio.run(drive())
@@ -116,6 +118,7 @@ def test_the_lan_shapes_are_covered(emitted):
         for verb in ("status", "conns", "on", "off"):
             assert ["/usr/local/sbin/agent-net", box, "lan", verb] in emitted, (box, verb)
     assert ["sha256sum", *(p for _, p in NET_NODE_ARTIFACTS)] in emitted
+    assert ["pct", "exec", "100", "--", "docker", "start", "derpr_taskboard"] in emitted
     # DP-540: the container-log reads.
     assert ["/usr/local/sbin/derpr-docker-logs", "list"] in emitted
     assert ["/usr/local/sbin/derpr-docker-logs", "tail", "zammad_webhook_proxy", "5000"] in emitted
@@ -125,6 +128,10 @@ def test_the_lan_shapes_are_covered(emitted):
     "id",
     "bash",
     "pct list",
+    "pct exec 100 -- docker start chatbot",
+    "pct exec 100 -- docker start derpr_taskboard chatbot",
+    "pct exec 100 -- docker stop derpr_taskboard",
+    "pct exec 101 -- docker start derpr_taskboard",
     "qm stop 200",
     "cat /etc/pve/firewall/200.fw",
     "/usr/local/sbin/agent-net stagr lan",

@@ -181,6 +181,15 @@ Every action needs the operator token (it is a `POST`, so the [control plane](#p
 
 If Proxmox access is disabled (`PVE_TOOLS_ENABLED` unset, or no host key mounted) the panel says so instead of showing empty tables. Like every portal read, the panel's status route is open to anyone who can reach `:5003` — see the table under [Portal Control Plane](#portal-control-plane-dp-277). The install form's searches and job reads are not: they reach HuggingFace and the node on demand, so they go through a `POST` (`/api/v1/infra/lookup`) and need the operator token like an action, without an audit row. If the HuggingFace tools are off (`HF_TOOLS_ENABLED` unset) the install section says so.
 
+**Taskboard (DP-550)** — Choose **TASKS** on the navigation rail of the Docker
+portal to open Taskboard. If the board is offline, **Start Taskboard** starts its
+container on the portal host. This requires your derpr operator token. The panel
+waits for Taskboard to answer and then opens it automatically. Switching tabs
+leaves it running. Use Taskboard’s own **Auth** button for ticket edits.
+
+Use the HTTPS portal on port 5003. The direct engine port does not serve the board.
+See [Taskboard setup](../services/taskboard/README.md) for the one-time installation.
+
 **LOGS panel (DP-540):** the nav rail's **LOGS** dock shows the docker containers on the production docker host (CT100) and their logs, so you don't need SSH to read one. It is read-only: nothing here starts, stops or enters a container.
 
 - **Containers**: every container, running or not, by name, with docker's own status under it (`Up 9 days (healthy)`). A green dot means running; hover for the image. The list is read when you open the panel and when you press **Refresh list**.

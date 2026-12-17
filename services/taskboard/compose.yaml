@@ -1,0 +1,30 @@
+# Separate Compose project. Normal chatbot deploys must leave the board stopped.
+services:
+  taskboard:
+    container_name: derpr_taskboard
+    build: ./source
+    restart: "no"
+    environment:
+      GH_TOKEN: ${GH_TOKEN:?Set GH_TOKEN in the Taskboard .env}
+      TASKBOARD_OPERATOR_TOKEN: ${TASKBOARD_OPERATOR_TOKEN:?Set TASKBOARD_OPERATOR_TOKEN in the Taskboard .env}
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: credential.https://github.com.helper
+      GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+    volumes:
+      - ./source/config.ct100.example.toml:/config/config.toml:ro
+      - ./repos:/repos
+    # Taskboard treats an empty or whitespace-only token as unauthenticated writes.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        python -c 'from taskboard.config import load_config
+        if not load_config("/config/config.toml").server.resolve_operator_token():
+            raise SystemExit("Taskboard write authentication is required")'
+        test -d /repos/derpr-private-notes/project/tasks
+        git -C /repos/derpr-private-notes pull --ff-only
+        exec taskboard serve --config /config/config.toml --host 0.0.0.0
+    networks: [derpr_default]
+
+networks:
+  derpr_default:
+    external: true

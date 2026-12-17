@@ -2,9 +2,9 @@
 # derpr-net-wrapper — forced-command allowlist for derpr's SECOND node key (DP-465).
 #
 # That key reaches host `derpr` (10.0.0.74), where the sandbox boxes and their
-# firewalls live along with CT100's docker containers, and may do exactly three
+# firewalls live along with CT100's docker containers, and may do exactly four
 # things there: flip a box's LAN switch (agent-net), list CT100's containers and
-# read their logs (derpr-docker-logs, DP-540), and hash the deployed copies of
+# read their logs (derpr-docker-logs, DP-540), start Taskboard, and hash the deployed copies of
 # these files (the startup drift check). Everything else is refused. The first key and its wrapper
 # (services/pve/derpr-pve-wrapper) stay on r9700; neither key reaches the
 # other host.
@@ -12,9 +12,9 @@
 # Installed at /usr/local/bin/derpr-net-wrapper, referenced from the
 # `derpr-net` line in /root/.ssh/authorized_keys on host derpr. See README.md.
 # Like the first wrapper, it is the second half of every tool that uses it:
-# change it in the same commit as src/stagr/net.py or
-# src/proxmox/container_logs.py, and verify with the
-# container's key.
+# change it with the corresponding caller in src/stagr/net.py,
+# src/proxmox/container_logs.py or src/proxmox/taskboard.py, and verify
+# with the container's key.
 
 set -uo pipefail
 cmd="${SSH_ORIGINAL_COMMAND:-}"
@@ -33,6 +33,9 @@ dockerlogs='/usr/local/sbin/derpr-docker-logs'
 allow() { log "ALLOW: $cmd"; exec "${a[@]}"; }
 
 case "${a[0]:-}" in
+  # DP-550: only start the pre-created board. No arbitrary Docker or pct arguments.
+  pct)
+    [ "$cmd" = "pct exec 100 -- docker start derpr_taskboard" ] && allow ;;
   # The drift check: these paths, this order (src/proxmox/artifacts.py
   # NET_NODE_ARTIFACTS).
   sha256sum)
