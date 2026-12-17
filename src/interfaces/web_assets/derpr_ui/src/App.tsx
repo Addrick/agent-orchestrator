@@ -10,9 +10,10 @@ import { NewPersonaModal } from './components/NewPersonaModal'
 import { MemoryPanel } from './components/MemoryPanel'
 import { InfraPanel } from './components/InfraPanel'
 import { LogsPanel } from './components/LogsPanel'
+import { TaskboardPanel } from './components/TaskboardPanel'
 import { StatusLine } from './components/StatusLine'
 
-export type PortalView = 'chat' | 'memory' | 'infra' | 'logs'
+export type PortalView = 'chat' | 'memory' | 'infra' | 'logs' | 'taskboard'
 
 interface Collapsed {
   rail: boolean
@@ -71,6 +72,8 @@ export default function App() {
           <MemoryPanel />
         ) : view === 'logs' ? (
           <LogsPanel />
+        ) : view === 'taskboard' ? (
+          <TaskboardPanel onBack={() => setView('chat')} />
         ) : (
           <InfraPanel />
         )}

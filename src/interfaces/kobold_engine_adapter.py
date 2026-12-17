@@ -55,6 +55,7 @@ from src.memory.lite_save import (
     NotALiteSave, export_time_from_filename, parse_lite_save,
 )
 from src.origin import Origin
+from src.proxmox.taskboard import start_taskboard
 from src.security.scrubber import get_scrubber
 from src.engine.providers import local_backend
 from src.engine.providers.local import local_base_url
@@ -854,6 +855,16 @@ class KoboldEngineAdapter:
             return {
                 "voice_web": bool(getattr(global_config, "VOICE_WEB_ENABLED", False)),
             }
+
+        @self.app.post("/api/v1/taskboard/start")
+        async def taskboard_start() -> Any:
+            """Operator-only. Readiness is checked through Caddy, like the board itself."""
+            if not await start_taskboard():
+                return JSONResponse(status_code=503, content={
+                    "error": "Could not start Taskboard. Check the derpr_taskboard container and host access.",
+                })
+            await self._audit_control_change("taskboard_start", "derpr_taskboard", {"action": "start"})
+            return {"status": "starting"}
 
         @self.app.get("/api/v1/local_backend")
         async def get_local_backend() -> Any:

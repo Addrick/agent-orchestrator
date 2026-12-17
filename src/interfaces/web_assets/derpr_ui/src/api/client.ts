@@ -725,6 +725,39 @@ export async function getInferenceServers(signal?: AbortSignal): Promise<Inferen
   }
 }
 
+// Probe through the same Caddy route as the iframe. An engine-only URL or
+// an HTML fallback must not count as a running board.
+export async function taskboardReady(signal: AbortSignal): Promise<boolean> {
+  const d = withDeadline(signal, 5000)
+  try {
+    const r = await fetch('/tickets/api/health', { cache: 'no-store', signal: d.signal })
+    if (r.status === 502 || r.status === 503 || r.status === 504) return false
+    const body = await r.json().catch(() => null)
+    if (!r.ok || body?.status !== 'ok' || typeof body.auth_required_for_writes !== 'boolean') {
+      throw new Error('Check the /tickets/ route on the HTTPS portal.')
+    }
+    return true
+  } finally {
+    d.done()
+  }
+}
+
+export async function startTaskboard(): Promise<void> {
+  const d = withDeadline(undefined, 30000)
+  try {
+    const r = await fetch('/api/v1/taskboard/start', {
+      method: 'POST', headers: withAuth(), signal: d.signal,
+    })
+    if (r.status === 401) throw new Error('Set your derpr operator token to start Taskboard.')
+    const body = await r.json().catch(() => null)
+    if (!r.ok || body?.status !== 'starting') {
+      throw new Error(body?.error || 'The portal could not start Taskboard.')
+    }
+  } finally {
+    d.done()
+  }
+}
+
 // DP-438 — the local model server switch. Reads are open; the three writes are
 // control plane (operator token). Not routed through liveOr: a mock "switched"
 // would lie about which box answers.

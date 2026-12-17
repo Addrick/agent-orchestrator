@@ -1,4 +1,4 @@
-# `services/sandbox-net` — host derpr's node verbs: sandbox LAN switch (DP-465), container logs (DP-540)
+# Host derpr’s LAN switch, container logs and Taskboard start
 
 These live on **host `derpr`** (`DERPR_NODE_IP`), which holds `codr-vm` (VM200,
 `CODR_VM_IP`) and `stagr-vm` (VM201, `STAGR_VM_IP`) and their firewall files.
@@ -9,12 +9,12 @@ derpr reaches them over its **second** node key; the first key and
 | File | On host derpr at | What it is |
 |---|---|---|
 | `agent-net` | `/usr/local/sbin/agent-net` | `agent-net <codr\|stagr> lan on\|off\|status\|conns`. Flips `GROUP agent-lan # TOGGLE lan` in the box's `.fw` (a leading `\|` = off), recompiles, and on `off` deletes the box's LAN conntrack flows outside its always-on rules. Also the boxes' hookscript: `agent-net <vmid> pre-start` turns LAN off. |
-| `derpr-net-wrapper` | `/usr/local/bin/derpr-net-wrapper` | Forced command for the second key: only the `agent-net` and `derpr-docker-logs` verbs and the drift-check hash of these files. |
+| `derpr-net-wrapper` | `/usr/local/bin/derpr-net-wrapper` | Forced command for the second key. Allows `agent-net`, `derpr-docker-logs`, the drift-check hash and the exact [Taskboard](../taskboard/README.md) start command (`pct exec 100 -- docker start derpr_taskboard`). |
 | `derpr-docker-logs` | `/usr/local/sbin/derpr-docker-logs` | `derpr-docker-logs list \| tail <container> <n>`: read-only `docker ps -a` / `docker logs` in CT100, for the portal's LOGS panel (DP-540). |
 
 Like `derpr-pve-wrapper`, the wrapper is the second half of every tool that
 uses it: change it in the same commit as `src/stagr/net.py` or
-`src/proxmox/container_logs.py`, redeploy, and
+`src/proxmox/container_logs.py` or `src/proxmox/taskboard.py`, redeploy, and
 verify with the container's key. `tests/services/test_net_wrapper.py` feeds
 every argv derpr emits through it.
 

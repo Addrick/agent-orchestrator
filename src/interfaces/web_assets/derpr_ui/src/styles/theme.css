@@ -747,6 +747,14 @@ body.persona-blocked .secbanner { display: block; }
 .infra-result.ok { border-left: 3px solid var(--ok); background: var(--ok-bg); color: var(--ink-2); }
 .infra .btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
+/* ---- Taskboard (DP-550) ---- */
+.taskboard { grid-column: 2 / -1; width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; }
+.taskboard-status { display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; }
+.taskboard-status h2 { margin: 0; font: 600 22px var(--sans); }
+.taskboard-status p { margin: 0; max-width: 52ch; color: var(--ink-2); }
+.taskboard-status .btn { color: var(--accent); border-color: var(--accent-dim); }
+.taskboard-status .btn:hover { background: var(--accent-bg); }
+
 /* ---- LOGS panel (DP-540) ---- */
 .logs-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; }
 .logs-list { overflow: auto; border-right: 1px solid var(--line); padding-right: 8px; }
