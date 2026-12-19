@@ -23,6 +23,12 @@ serves (DP-549), so no alias is needed. Options the unit may pass: `--weights 3b
 `--prefix-cache`, `--exact-prefill`, `--max-model-len N`, `--max-num-seqs N`, `--thinking on|off`
 (the image's README lists them all).
 
+**Thinking is on by default (DP-551).** The image defaults to `--thinking off`, but derpr leaves
+thinking to the server unless a persona sets `thinking_level` or a `chat_template` preset
+(`thinking_controls` in `src/engine/providers/local.py`). The Qwen backends before Paiton thought by
+default, so the unit passes `--thinking on` to keep that. A request can still turn it off with
+`chat_template_kwargs.enable_thinking: false` (or `thinking_level: none` on a persona).
+
 **Takes Hindsight jobs.** The router sends background jobs only to engines measured to cancel a
 generation when the caller hangs up (`BACKGROUND_OWNERS`). Paiton (`owned_by: "vllm"`) frees its slot
 within 0.5 s of a disconnect, direct and through the router (measured 2026-12-16), so it is in the set.
@@ -64,7 +70,7 @@ any other LAN host to `:5001` is dropped, so benchmarks go through the router.
 pct exec 103 -- docker run --rm -v /srv/paiton/qwen4-35b:/models/cache $IMAGE --download-only --weights 4bit
 # then the unit:
 sed -e "s|@@NAME@@|qwen4-35b-4bit|g" -e "s|@@IMAGE@@|$IMAGE|g" -e "s|@@CACHE@@|qwen4-35b|g" \
-    -e "s|@@ARGS@@|--weights 4bit --prefix-cache|g" paiton-model.service.in \
+    -e "s|@@ARGS@@|--weights 4bit --prefix-cache --thinking on|g" paiton-model.service.in \
   | pct exec 103 -- tee /etc/systemd/system/paiton-qwen4-35b-4bit.service >/dev/null
 pct exec 103 -- systemctl daemon-reload
 ```
