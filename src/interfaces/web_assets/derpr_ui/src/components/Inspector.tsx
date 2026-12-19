@@ -160,6 +160,7 @@ function PersonaPane({ store }: { store: PortalStore }) {
   const p = store.persona
   const modelList = store.modelList
   const chatTemplates = store.chatTemplates
+  const thinkingLevels = store.thinkingLevels
   const [koboldCollapsed, setKoboldCollapsed] = useState<boolean>(() =>
     readPref('kobold_collapsed', true, (r) => (typeof r === 'boolean' ? r : true)),
   )
@@ -209,7 +210,8 @@ function PersonaPane({ store }: { store: PortalStore }) {
     const devCommands: string[] = []
     if (buf.thinking_level !== baseline.thinking_level) {
       const lvl = buf.thinking_level.trim()
-      devCommands.push(`set thinking_level ${lvl === '' ? 'none' : lvl}`)
+      // DP-552: '' = clear (server decides). `none` is a level: thinking off.
+      devCommands.push(`set thinking_level ${lvl === '' ? 'default' : lvl}`)
     }
 
     setSaving(true)
@@ -323,11 +325,21 @@ function PersonaPane({ store }: { store: PortalStore }) {
           />
         </Cell>
         <Cell label="thinking_level · dev_command">
-          <input
+          <select
             value={buf.thinking_level}
-            placeholder="none"
             onChange={(e) => set('thinking_level', e.target.value)}
-          />
+            title="none = thinking off · default = leave it to the model server (thinks by default on :5001). Gemini runs none as minimal and xhigh/max as high; agy runs none/minimal as low."
+          >
+            <option value="">default · server decides</option>
+            {buf.thinking_level && !thinkingLevels.includes(buf.thinking_level) && (
+              <option value={buf.thinking_level}>{buf.thinking_level}</option>
+            )}
+            {thinkingLevels.map((l) => (
+              <option key={l} value={l}>
+                {l === 'none' ? 'none · thinking off' : l}
+              </option>
+            ))}
+          </select>
         </Cell>
       </Pair>
 

@@ -329,14 +329,20 @@ def _set_chat_template(args: List[str], persona: Persona) -> Tuple[Optional[str]
 
 
 def _set_thinking_level(args: List[str], persona: Persona) -> Tuple[Optional[str], bool]:
+    # DP-552: `none` is a level (thinking off), not a clear word — clearing
+    # means the server decides, which on a thinking-by-default server is ON.
+    from src.generation_params import THINKING_LEVEL_CLEAR_WORDS, THINKING_LEVELS
+    valid = ", ".join(THINKING_LEVELS)
     try:
         value = args[1].lower()
     except IndexError:
-        return "Error: Please specify a thinking level (e.g. 'minimal') or 'none' to clear.", False
+        return f"Error: Please specify a thinking level ({valid}) or 'default' to clear.", False
 
-    if value == 'none':
+    if value in THINKING_LEVEL_CLEAR_WORDS:
         persona.set_thinking_level(None)
-        return f"Thinking level cleared for {persona.get_name()} (will use model default).", True
+        return f"Thinking level cleared for {persona.get_name()} (the model server decides).", True
+    if value not in THINKING_LEVELS:
+        return f"Error: unknown thinking level '{value}'. Valid: {valid}, or 'default' to clear.", False
     persona.set_thinking_level(value)
     return f"Thinking level for {persona.get_name()} set to '{value}'.", True
 

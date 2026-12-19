@@ -213,6 +213,27 @@ def build_google_dump_params(
     return {'model': model_name, 'contents': serializable_history, 'config': dump_config}
 
 
+# DP-552: Gemini's ThinkingLevel enum is MINIMAL/LOW/MEDIUM/HIGH, so the
+# persona levels it lacks are aliased (like agy's): Gemini can't switch
+# thinking fully off, so `none` runs at its lowest, and `xhigh`/`max` at its
+# highest. Anything else unknown is logged and dropped (model default).
+GEMINI_THINKING_LEVELS = ("minimal", "low", "medium", "high")
+_GEMINI_THINKING_ALIASES = {"none": "minimal", "xhigh": "high", "max": "high"}
+
+
+def resolve_gemini_thinking_level(thinking_level: Optional[str]) -> Optional[str]:
+    """The Gemini thinking level for a persona's thinking_level, or None to
+    leave it to the model."""
+    if not thinking_level:
+        return None
+    level = str(thinking_level).strip().lower()
+    level = _GEMINI_THINKING_ALIASES.get(level, level)
+    if level in GEMINI_THINKING_LEVELS:
+        return level
+    logger.warning(f"gemini: thinking_level {thinking_level!r} is not one of {GEMINI_THINKING_LEVELS}; ignoring it.")
+    return None
+
+
 async def build_google_params(engine: "TextEngine", config: Dict[str, Any], history_object: Dict[str, Any],
                               tools: Optional[List[Dict[str, Any]]] = None) -> Tuple[
         List[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]:
@@ -244,10 +265,9 @@ async def build_google_params(engine: "TextEngine", config: Dict[str, Any], hist
     if isinstance(config.get("top_k"), (int, float)):
         content_config_for_api['top_k'] = config.get("top_k")
 
-    if config.get("thinking_level"):
-        content_config_for_api['thinking_config'] = ThinkingConfig(
-            thinking_level=config["thinking_level"]
-        )
+    gemini_level = resolve_gemini_thinking_level(config.get("thinking_level"))
+    if gemini_level:
+        content_config_for_api['thinking_config'] = ThinkingConfig(thinking_level=gemini_level)
 
     api_params_for_dumping = build_google_dump_params(
         config["model_name"], content_config_for_api, serializable_history

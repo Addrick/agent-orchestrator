@@ -378,12 +378,33 @@ async def test_set_max_context_tokens_low_clamp(bot):
 
 
 @pytest.mark.asyncio
-async def test_set_thinking_level_none_clear(bot):
+@pytest.mark.parametrize("keyword", ["default", "clear", "null"])
+async def test_set_thinking_level_clear_keyword(bot, keyword):
     persona = _persona(bot)
     persona.set_thinking_level("minimal")
-    result = await bot.preprocess_message(OPERATOR_ORIGIN, "derpr", "u1", "set thinking_level none")
+    result = await bot.preprocess_message(OPERATOR_ORIGIN, "derpr", "u1", f"set thinking_level {keyword}")
     assert result["mutated"] is True
     assert persona.get_thinking_level() is None
+
+
+@pytest.mark.asyncio
+async def test_set_thinking_level_none_means_off_not_clear(bot):
+    # DP-552: clearing hands the choice to the server, which may think by
+    # default — so `none` must be stored, not treated as a clear word.
+    persona = _persona(bot)
+    persona.set_thinking_level("high")
+    result = await bot.preprocess_message(OPERATOR_ORIGIN, "derpr", "u1", "set thinking_level none")
+    assert result["mutated"] is True
+    assert persona.get_thinking_level() == "none"
+
+
+@pytest.mark.asyncio
+async def test_set_thinking_level_rejects_unknown(bot):
+    persona = _persona(bot)
+    persona.set_thinking_level("low")
+    result = await bot.preprocess_message(OPERATOR_ORIGIN, "derpr", "u1", "set thinking_level turbo")
+    assert result["mutated"] is False
+    assert persona.get_thinking_level() == "low"
 
 
 @pytest.mark.asyncio

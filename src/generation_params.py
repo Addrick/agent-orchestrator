@@ -1,7 +1,7 @@
 # src/generation_params.py
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -122,6 +122,18 @@ class GenerationParams:
                   "min_p", "typical", "tfs", "max_context_length"):
             if config.get(k) is not None:
                 kobold_extras[k] = config[k]
+
+
+# DP-552: every value a persona's `thinking_level` may hold — one list for the
+# `set thinking_level` validator and the editor dropdown
+# (GET /api/v1/thinking_levels). `none` means thinking off; the field itself
+# being unset (None) means the server's default. Each provider maps these onto
+# its own control (local: reasoning_effort + enable_thinking; Gemini and agy
+# alias what their enums lack).
+THINKING_LEVELS: Tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# Words that clear the field back to the server default. `none` is NOT one of
+# them: it is a level (thinking off).
+THINKING_LEVEL_CLEAR_WORDS: Tuple[str, ...] = ("default", "clear", "null")
 
 
 # DP-417: the persona `chat_template` presets once named derpr's hand-written

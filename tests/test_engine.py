@@ -1250,6 +1250,19 @@ class TestAgyHandler:
         assert agy_mod.resolve_agy_effort(None) == "medium"
         assert agy_mod.resolve_agy_effort("max") == "max"
 
+    def test_every_persona_level_maps_onto_a_gemini_level(self):
+        # DP-552: Gemini rejects values outside its enum, so each persona
+        # level must alias onto one it accepts.
+        from src.engine.providers.google import GEMINI_THINKING_LEVELS, resolve_gemini_thinking_level
+        from src.generation_params import THINKING_LEVELS
+
+        for level in THINKING_LEVELS:
+            assert resolve_gemini_thinking_level(level) in GEMINI_THINKING_LEVELS
+        assert resolve_gemini_thinking_level("none") == "minimal"
+        assert resolve_gemini_thinking_level("max") == "high"
+        assert resolve_gemini_thinking_level(None) is None
+        assert resolve_gemini_thinking_level("turbo") is None
+
     @pytest.mark.asyncio
     async def test_handler_tool_path(self, text_engine, base_context, monkeypatch):
         tool_output = '<tool_call>{"name": "get_weather", "arguments": {"location": "Tokyo"}}</tool_call>'
