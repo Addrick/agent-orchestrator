@@ -234,6 +234,7 @@ export function usePortalStore() {
   // drives the inspector's chat_template dropdown. Fetched, not hardcoded, so
   // it never drifts from the engine (DP-140). Loaded once.
   const [chatTemplates, setChatTemplates] = useState<string[]>([])
+  const [thinkingLevels, setThinkingLevels] = useState<string[]>([])
   const [persona, setPersona] = useState<Persona | null>(null)
   const [tools, setTools] = useState<ToolDef[]>([])
   const [channels, setChannels] = useState<ChannelGroup[]>([])
@@ -654,11 +655,12 @@ export function usePortalStore() {
   useEffect(() => {
     ;(async () => {
       try {
-      const [serverActive, list, models, templates, toolList] = await Promise.all([
+      const [serverActive, list, models, templates, levels, toolList] = await Promise.all([
         api.getActivePersona(),
         api.listPersonas(),
         api.getModelList(),
         api.getChatTemplates(),
+        api.getThinkingLevels(),
         api.getTools(), // persona-independent catalog, fetched once
       ])
       // Persona selection is a client preference: the engine's in-memory
@@ -682,6 +684,7 @@ export function usePortalStore() {
       setPersonaList(list.length ? list : [active])
       setModelList(models)
       setChatTemplates(templates)
+      setThinkingLevels(levels)
       setTools(toolList)
       await loadAll(active)
       } catch {
@@ -1548,6 +1551,7 @@ export function usePortalStore() {
     personaList,
     modelList,
     chatTemplates,
+    thinkingLevels,
     persona,
     tools,
     channels,
