@@ -1250,18 +1250,33 @@ class TestAgyHandler:
         assert agy_mod.resolve_agy_effort(None) == "medium"
         assert agy_mod.resolve_agy_effort("max") == "max"
 
-    def test_every_persona_level_maps_onto_a_gemini_level(self):
-        # DP-552: Gemini rejects values outside its enum, so each persona
-        # level must alias onto one it accepts.
-        from src.engine.providers.google import GEMINI_THINKING_LEVELS, resolve_gemini_thinking_level
+    def test_listed_gemini_models_only_get_levels_they_accept(self):
+        # DP-552: each Gemini model accepts its own subset (Google's docs), so
+        # a listed model must never be sent a level outside it.
+        from src.engine.providers.google import GEMINI_MODEL_THINKING_LEVELS, resolve_gemini_thinking_level
         from src.generation_params import THINKING_LEVELS
 
-        for level in THINKING_LEVELS:
-            assert resolve_gemini_thinking_level(level) in GEMINI_THINKING_LEVELS
-        assert resolve_gemini_thinking_level("none") == "minimal"
-        assert resolve_gemini_thinking_level("max") == "high"
-        assert resolve_gemini_thinking_level(None) is None
-        assert resolve_gemini_thinking_level("turbo") is None
+        for model, accepted in GEMINI_MODEL_THINKING_LEVELS.items():
+            for level in THINKING_LEVELS:
+                sent = resolve_gemini_thinking_level(level, model)
+                assert sent is None or sent in accepted, (model, level, sent)
+
+    @pytest.mark.parametrize("level, model, expected", [
+        ("none", "gemini-3-pro-preview", "low"),        # no minimal: lowest it has
+        ("medium", "gemini-3-pro-preview", "low"),      # low/high tie → lower
+        ("none", "gemini-3.1-flash-lite", "minimal"),
+        ("max", "gemini-2.5-flash-lite", "high"),
+        ("low", "gemini-3.1-flash-lite-image", "minimal"),  # longest key wins over -lite
+        ("minimal", "gemini-3.8-flash-001", "low"),     # dated suffix still matches
+        ("minimal", "gemma-4-31b-it", "minimal"),       # unlisted: pass-through as before
+        ("none", "gemma-4-31b-it", None),               # unlisted: nothing sent
+        ("turbo", "gemini-3.1-flash-lite", None),
+        (None, "gemini-3.1-flash-lite", None),
+    ])
+    def test_gemini_thinking_level_stepping(self, level, model, expected):
+        from src.engine.providers.google import resolve_gemini_thinking_level
+
+        assert resolve_gemini_thinking_level(level, model) == expected
 
     @pytest.mark.asyncio
     async def test_handler_tool_path(self, text_engine, base_context, monkeypatch):

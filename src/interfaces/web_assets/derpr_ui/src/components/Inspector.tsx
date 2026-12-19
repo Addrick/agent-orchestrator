@@ -328,7 +328,7 @@ function PersonaPane({ store }: { store: PortalStore }) {
           <select
             value={buf.thinking_level}
             onChange={(e) => set('thinking_level', e.target.value)}
-            title="none = thinking off · default = leave it to the model server (thinks by default on :5001). Gemini runs none as minimal and xhigh/max as high; agy runs none/minimal as low."
+            title="none = thinking off · default = leave it to the model server (thinks by default on :5001). Gemini steps to the nearest level the model accepts; agy runs none/minimal as low."
           >
             <option value="">default · server decides</option>
             {buf.thinking_level && !thinkingLevels.includes(buf.thinking_level) && (
