@@ -26,7 +26,7 @@ import aiohttp
 from aiolimiter import AsyncLimiter
 from google import genai
 from google.genai.types import (
-    GenerateContentConfig, Tool, GoogleSearch, Candidate, FunctionDeclaration, Part, ThinkingConfig,
+    GenerateContentConfig, Tool, GoogleSearch, Candidate, FunctionDeclaration, Part, ThinkingConfig, ThinkingLevel,
 )
 
 from config import global_config
@@ -213,6 +213,70 @@ def build_google_dump_params(
     return {'model': model_name, 'contents': serializable_history, 'config': dump_config}
 
 
+# DP-552: each Gemini model accepts its own subset of thinking levels, and
+# none can switch thinking fully off. Source: Google's thinking docs
+# (aistudio.google.com/docs/thinking, "Levels Supported", read 2026-12-19).
+# A model listed here gets the persona level stepped onto the nearest one it
+# accepts (`none` → its lowest, `max` → its highest). An unlisted model
+# (Gemma, 2.x) keeps the pre-DP-552 pass-through for the standard levels and
+# gets no thinking_config for `none`/`xhigh`/`max`, which never reached it
+# before. Keys match the model name exactly or as a prefix before a `-suffix`.
+GEMINI_MODEL_THINKING_LEVELS: Dict[str, Tuple[str, ...]] = {
+    "gemini-4-carbon": ("low", "medium", "high"),
+    "gemini-4-neon": ("low", "medium", "high", "xhigh"),
+    "gemini-helium": ("minimal", "low", "medium", "high", "xhigh"),
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+    "gemini-3.8-flash": ("low", "medium", "high"),
+    "gemini-3.6-flash": ("minimal", "low", "medium", "high"),
+    "gemini-3.5-flash-lite": ("minimal", "low", "medium", "high"),
+    "gemini-3.1-pro-preview": ("low", "medium", "high"),
+    "gemini-3.1-flash-lite": ("minimal", "low", "medium", "high"),
+    "gemini-nano-banana-3": ("minimal", "medium", "high"),
+    "gemini-nano-banana-2.1": ("minimal", "medium", "high"),
+    "gemini-3.1-flash-lite-image": ("minimal", "high"),
+    "gemini-3-flash-preview": ("minimal", "low", "medium", "high"),
+    "gemini-3-pro-preview": ("low", "high"),
+    "gemini-2.5-flash-lite": ("low", "medium", "high"),
+    "gemini-robotics-er-2-preview": ("minimal", "low", "medium", "high"),
+}
+# The levels the installed SDK can send (ThinkingConfig validates against its
+# enum); a model's `xhigh` is usable only once the SDK has it.
+_SDK_THINKING_LEVELS = frozenset(
+    e.value.lower() for e in ThinkingLevel if e.value != "THINKING_LEVEL_UNSPECIFIED"
+)
+# Persona levels, least → most thinking; stepping walks this order.
+_LEVEL_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def _model_thinking_levels(model_name: str) -> Optional[Tuple[str, ...]]:
+    name = (model_name or "").lower().removeprefix("models/")
+    best = None
+    for key in GEMINI_MODEL_THINKING_LEVELS:
+        if (name == key or name.startswith(key + "-")) and (best is None or len(key) > len(best)):
+            best = key
+    return GEMINI_MODEL_THINKING_LEVELS[best] if best else None
+
+
+def resolve_gemini_thinking_level(thinking_level: Optional[str], model_name: str) -> Optional[str]:
+    """The thinking level to send `model_name` for a persona's thinking_level,
+    or None to send no thinking_config (the model decides)."""
+    if not thinking_level:
+        return None
+    level = str(thinking_level).strip().lower()
+    if level not in _LEVEL_ORDER:
+        logger.warning(f"gemini: thinking_level {thinking_level!r} is not one of {_LEVEL_ORDER}; ignoring it.")
+        return None
+    listed = _model_thinking_levels(model_name)
+    if listed is None:
+        return level if level in _SDK_THINKING_LEVELS else None
+    accepted = [lv for lv in listed if lv in _SDK_THINKING_LEVELS]
+    if not accepted:
+        return None
+    # Nearest accepted level by position; a tie goes to the lower one.
+    want = _LEVEL_ORDER.index(level)
+    return min(accepted, key=lambda lv: (abs(_LEVEL_ORDER.index(lv) - want), _LEVEL_ORDER.index(lv)))
+
+
 async def build_google_params(engine: "TextEngine", config: Dict[str, Any], history_object: Dict[str, Any],
                               tools: Optional[List[Dict[str, Any]]] = None) -> Tuple[
         List[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]:
@@ -244,10 +308,9 @@ async def build_google_params(engine: "TextEngine", config: Dict[str, Any], hist
     if isinstance(config.get("top_k"), (int, float)):
         content_config_for_api['top_k'] = config.get("top_k")
 
-    if config.get("thinking_level"):
-        content_config_for_api['thinking_config'] = ThinkingConfig(
-            thinking_level=config["thinking_level"]
-        )
+    gemini_level = resolve_gemini_thinking_level(config.get("thinking_level"), config["model_name"])
+    if gemini_level:
+        content_config_for_api['thinking_config'] = ThinkingConfig(thinking_level=gemini_level)
 
     api_params_for_dumping = build_google_dump_params(
         config["model_name"], content_config_for_api, serializable_history

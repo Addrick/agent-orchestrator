@@ -144,6 +144,16 @@ export function getChatTemplates(): Promise<string[]> {
   )
 }
 
+// The values a persona's thinking_level may hold (the engine's
+// generation_params.THINKING_LEVELS, off → most), for the inspector's
+// dropdown (DP-552). Fetched for the same reason as the templates above.
+export function getThinkingLevels(): Promise<string[]> {
+  return liveOr(
+    async () => (await getJSON<{ levels: string[] }>(`/api/v1/thinking_levels`)).levels,
+    () => ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  )
+}
+
 export function getActivePersona(): Promise<string> {
   return liveOr(
     async () => (await getJSON<{ result: string }>(`/api/v1/model`)).result,

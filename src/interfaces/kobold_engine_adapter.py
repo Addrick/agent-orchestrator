@@ -61,7 +61,7 @@ from src.engine.providers import local_backend
 from src.engine.providers.local import local_base_url
 from src.engine.providers.opencode import channel_ticket, ticket_channel
 from src.stagr.codr_ticket import ticket_titles
-from src.generation_params import CHAT_TEMPLATE_THINKING
+from src.generation_params import CHAT_TEMPLATE_THINKING, THINKING_LEVELS
 from src.personas.store import save_personas_to_file
 from src.tool_policy import declares_irreversible, default_tool_state
 from src.utils.timeutil import iso_utc
@@ -1117,6 +1117,13 @@ class KoboldEngineAdapter:
             # Single source of truth for the persona inspector's chat_template
             # dropdown. Empty/None on a persona = the server's default.
             return {"templates": sorted(CHAT_TEMPLATE_THINKING.keys())}
+
+        @self.app.get("/api/v1/thinking_levels")
+        async def list_thinking_levels() -> Dict[str, Any]:
+            # DP-552: the values a persona's thinking_level may hold, in order
+            # (off → most). Single source for the inspector's dropdown; unset
+            # on a persona = the server's default.
+            return {"levels": list(THINKING_LEVELS)}
 
         @self.app.post(global_config.MODEL_JOB_CALLBACK_PATH)
         async def model_job_complete(request: Request) -> Any:
