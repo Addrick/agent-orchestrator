@@ -1556,7 +1556,7 @@ class KoboldEngineAdapter:
 
             from src.persona import Persona  # local import: avoid TYPE_CHECKING-only cycle
             prompt = str(data.get("prompt") or "").strip() or f"you are in character as {raw_name}"
-            model_name = str(data.get("model_name") or "").strip() or global_config.DEFAULT_MODEL_NAME
+            model_name = str(data.get("model_name") or "").strip() or global_config.DEFAULT_NEW_PERSONA_MODEL
             p = Persona(persona_name=raw_name, model_name=model_name, prompt=prompt)
 
             rejected: List[str] = []

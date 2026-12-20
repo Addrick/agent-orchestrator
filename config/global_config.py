@@ -278,6 +278,10 @@ ALLOWED_SENDER_LIST = [
 # =============================================================================
 DEFAULT_MODEL_NAME = "gemini-3.1-flash-lite"
 DEFAULT_ULTRAFAST_MODEL_NAME = "gemini-2.5-flash-lite"
+# Model a freshly created persona gets (Discord `add`, portal POST /personas)
+# when none is given. Separate from DEFAULT_MODEL_NAME, which also backs the
+# "default" sentinel and fallbacks for existing personas.
+DEFAULT_NEW_PERSONA_MODEL = "local"
 # Resolved by the "default_agent_model" sentinel in persona model_name —
 # the one knob that moves every agent/system persona pointed at it together.
 DEFAULT_AGENT_MODEL = "agy-flash"
