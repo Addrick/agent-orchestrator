@@ -314,7 +314,8 @@ def load_personas_from_file(file_path_override: Optional[str] = None) -> Optiona
 
             personas[name] = Persona(
                 persona_name=name,
-                model_name=new_persona.get("model_name"),
+                # DP-555: a hand-added entry with no model gets the new-persona default
+                model_name=new_persona.get("model_name") or global_config.DEFAULT_NEW_PERSONA_MODEL,
                 prompt=new_persona.get("prompt"),
                 history_messages=new_persona.get("history_messages"),
                 display_name_in_chat=new_persona.get("display_name_in_chat", False),

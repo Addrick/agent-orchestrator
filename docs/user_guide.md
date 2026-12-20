@@ -2928,7 +2928,7 @@ derpr: We settled on the 45% floor with a 30s spin-down delay.
 |---------|-------|----------|
 | Default model | `gemini-3.1-flash-lite` | `DEFAULT_MODEL_NAME` |
 | Default agent model | `agy-flash` | `DEFAULT_AGENT_MODEL` |
-| New-persona model | `local` — what `add <name>` and the portal's **New persona** dialog (model left at "default") assign. Existing personas, the `"default"` sentinel and `set model default` still use `DEFAULT_MODEL_NAME` | `DEFAULT_NEW_PERSONA_MODEL` |
+| New-persona model | `local` — what `add <name>` and the portal's **New persona** dialog (model left at "default") assign, and what a persona hand-added to `personas.json` without a `model_name` loads with. Existing personas, the `"default"` sentinel and `set model default` still use `DEFAULT_MODEL_NAME` | `DEFAULT_NEW_PERSONA_MODEL` |
 | Time zone | US Eastern (`America/New_York`) | `LOCAL_TZ` — every time shown to a person or a model is in this zone: the per-user-turn stamps in the prompt (`inject_timestamp`), timestamps in agent and consolidator prompts, retained-turn stamps, report dates, `daily_at` schedules. Stored timestamps are UTC and are converted on display. The container clock is set to the same zone (`TZ` in the `dockerfile`), so log timestamps agree; change the two together (DP-413) |
 | Default context limit | 1000 messages — a ceiling that normally never applies; the token budget trims first (DP-495) | `DEFAULT_HISTORY_MESSAGES` |
 | Context hard cap | 1000 messages — the cap Discord and Gmail apply on top of the persona's; normally never applies (DP-495) | `GLOBAL_HISTORY_MESSAGES` |

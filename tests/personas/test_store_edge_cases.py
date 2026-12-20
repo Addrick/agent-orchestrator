@@ -133,6 +133,14 @@ def test_load_personas_empty_file(tmp_path):
     assert loaded == {}
 
 
+def test_load_personas_missing_model_defaults_to_new_persona_model(tmp_path):
+    """DP-555: an entry with no model_name loads with DEFAULT_NEW_PERSONA_MODEL, not None."""
+    save_file = tmp_path / "personas.json"
+    save_file.write_text(json.dumps({"personas": [{"name": "handmade", "prompt": "p"}]}))
+    loaded = load_personas_from_file(file_path_override=str(save_file))
+    assert loaded["handmade"].get_raw_model_name() == global_config.DEFAULT_NEW_PERSONA_MODEL == "local"
+
+
 def test_load_personas_missing_name(tmp_path):
     """Persona entries lacking 'name' are skipped silently."""
     save_file = tmp_path / "personas.json"
