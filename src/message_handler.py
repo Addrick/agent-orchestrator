@@ -8,6 +8,7 @@ from typing import (
 
 from config.global_config import (
     DEFAULT_MODEL_NAME,
+    DEFAULT_NEW_PERSONA_MODEL,
     MODEL_SELECTOR_PERSONA_NAME,
     TOOL_SELECTOR_PERSONA_NAME
 )
@@ -424,7 +425,7 @@ class BotLogic:
 
         new_persona = Persona(
             persona_name=new_persona_name,
-            model_name=DEFAULT_MODEL_NAME,
+            model_name=DEFAULT_NEW_PERSONA_MODEL,
             prompt=prompt
         )
         self.personas()[new_persona_name] = new_persona

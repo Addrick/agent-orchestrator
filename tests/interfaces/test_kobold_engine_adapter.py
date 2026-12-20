@@ -924,6 +924,8 @@ def test_create_persona_minimal(tmp_path, monkeypatch):
     assert body["persona"]["name"] == "newbie"
     # default prompt mirrors the `add` dev command
     assert body["persona"]["prompt"] == "you are in character as newbie"
+    # DP-555: no model given -> the new-persona default, not DEFAULT_MODEL_NAME
+    assert body["persona"]["model_name"] == "local"
     # registered in the live registry → routable + GET-able
     assert "newbie" in adapter._personas
     with TestClient(adapter.app) as client:
