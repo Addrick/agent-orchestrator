@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { usePortalStore } from './state/store'
+import { useKeyboardViewport, useMobile } from './state/useMobile'
 import { readPref, writePref } from './state/persist'
 import { TopBar } from './components/TopBar'
 import { NavRail } from './components/NavRail'
@@ -37,36 +38,60 @@ export default function App() {
   )
   const [newPersonaOpen, setNewPersonaOpen] = useState(false)
   const [view, setView] = useState<PortalView>('chat')
+  // On a phone the side panels are drawers (DP-557): one at a time, closed on
+  // load, and kept apart from the saved desktop folds.
+  const mobile = useMobile()
+  const [drawer, setDrawer] = useState<'chan' | 'insp' | null>(null)
+  useKeyboardViewport(mobile)
+  const folds = useMemo<Collapsed>(
+    () =>
+      mobile ? { rail: false, chan: drawer !== 'chan', insp: drawer !== 'insp' } : collapsed,
+    [mobile, drawer, collapsed],
+  )
 
-  // The grid collapse rules in theme.css key off classes on <body>. Persist the
-  // panel folds so the layout survives a reload (DP-273).
+  // The collapse rules in theme.css and mobile.css key off classes on <body>.
   useEffect(() => {
     const b = document.body
-    b.classList.toggle('no-rail', collapsed.rail)
-    b.classList.toggle('no-chan', collapsed.chan)
-    b.classList.toggle('no-insp', collapsed.insp)
-    writePref('collapsed', collapsed)
-  }, [collapsed])
+    b.classList.toggle('no-rail', folds.rail)
+    b.classList.toggle('no-chan', folds.chan)
+    b.classList.toggle('no-insp', folds.insp)
+  }, [folds])
 
-  const toggle = (k: keyof Collapsed) =>
-    setCollapsed((c) => ({ ...c, [k]: !c[k] }))
+  // Persist the panel folds so the layout survives a reload (DP-273).
+  useEffect(() => writePref('collapsed', collapsed), [collapsed])
+
+  const toggle = (k: keyof Collapsed) => {
+    if (!mobile) setCollapsed((c) => ({ ...c, [k]: !c[k] }))
+    else if (k !== 'rail') setDrawer((d) => (d === k ? null : k))
+  }
+  const navigate = (v: PortalView) => {
+    setDrawer(null)
+    setView(v)
+  }
 
   return (
-    <div className="app">
+    <div className={'app view-' + view}>
       <TopBar
         store={store}
-        collapsed={collapsed}
+        collapsed={folds}
         toggle={toggle}
         onNewPersona={() => setNewPersonaOpen(true)}
       />
       <StatusLine />
       <div className="body">
-        <NavRail view={view} onNavigate={setView} />
+        <NavRail view={view} onNavigate={navigate} />
         {view === 'chat' ? (
           <>
-            <Channels store={store} />
+            <Channels store={store} onPicked={() => setDrawer(null)} />
             <Conversation store={store} />
             <Inspector store={store} />
+            {mobile && drawer && (
+              <button
+                className="drawer-scrim"
+                aria-label="close panel"
+                onClick={() => setDrawer(null)}
+              />
+            )}
           </>
         ) : view === 'memory' ? (
           <MemoryPanel />

@@ -49,7 +49,7 @@ export function NavRail({
           )
         })}
         <div className="grow" />
-        <button className="railitem" data-tip="settings" title="settings">
+        <button className="railitem cfg" data-tip="settings" title="settings">
           <span className="ic">⚙</span>
           <span className="t">CFG</span>
         </button>

@@ -241,7 +241,10 @@ export function Composer({
         {micStatus && (
           <span style={{ fontSize: 10, color: 'var(--ink-faint)' }}>{micStatus}</span>
         )}
-        <span style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
+        <span
+          className={isDev ? undefined : 'wide-only'}
+          style={{ fontSize: 10, color: 'var(--ink-faint)' }}
+        >
           {isDev ? 'dev-command → /dev_command' : 'leading / = dev-command'}
         </span>
         {!TOUCH && (
