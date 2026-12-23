@@ -1,0 +1,81 @@
+{
+  "_readme": "Measured numbers for the INFRA panel's model table (DP-556), keyed by systemd unit. An entry is shown only while the unit still serves `file`, so repointing a unit hides its old numbers. Ranges are [lowest, highest] tok/s over the prompt sizes and content named in `conditions`; one number twice means one measurement. All on the R9700. Leave a field out rather than estimate it. `battery` is the kcpp-ops tests/battery v2 run: right/asked per set, plus loops and leaked tool markup confirmed by hand.",
+  "units": {
+    "koboldcpp-fable-q6xl.service": {
+      "file": "fable5-UD-Q6_K_XL.gguf",
+      "speed": {"date": "2026-07", "decode": [17.2, 17.2], "conditions": "262K context with q4 KV; the unit has since moved to q8"}
+    },
+    "koboldcpp-ff711-q6k.service": {
+      "file": "Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-AMD-MTP-Q6_K.gguf",
+      "speed": {"date": "2026-08-07", "decode": [22.1, 22.1], "conditions": "near-empty context, MTP off"}
+    },
+    "koboldcpp-qwen36a3b.service": {
+      "file": "Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf",
+      "speed": {"date": "2026-09-09", "decode": [77.0, 99.8], "prefill": [2424, 3234], "conditions": "f16 KV; decode at 1.4K-54K, prefill at 12K-54K"}
+    },
+    "koboldcpp-qwen38-27b-hauhau-aggr-q6kp.service": {
+      "file": "Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-Q6_K_P.gguf",
+      "speed": {"date": "2026-09-10", "decode": [34.3, 60.2], "prefill": [518, 713], "conditions": "MTP on, 1.4K-54K prompts; low end is creative prose"}
+    },
+    "koboldcpp-qwen38-27b-humanlike-q6k.service": {
+      "file": "Qwen3.8-27B-Humanlike-Chat-2.0.i1-Q6_K.gguf",
+      "speed": {"date": "2026-12-19", "decode": [36.2, 53.2], "prefill": [411, 615], "conditions": "MTP on, 1K-64K prompts; low end is prose"}
+    },
+    "koboldcpp-qwen38-27b-q6k.service": {
+      "file": "Qwen3.8-27B-UD-Q6_K.gguf",
+      "speed": {"date": "2026-09", "decode": [19.7, 23.5], "prefill": [728, 937], "conditions": "f16 KV, no MTP; decode at 1.4K-54K, prefill at 12K-54K"}
+    },
+    "strata-atomic.service": {
+      "file": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-Repair-00001-of-00002.gguf",
+      "speed": {"date": "2026-12-12", "decode": [118, 127], "prefill": [3672, 4317], "conditions": "4K-32K prompts"},
+      "battery": {
+        "date": "2026-12-16", "loops": 5, "tool_leaks": 8,
+        "sets": {"AIME": [8, 12], "GPQA": [9, 12], "MMLU-Pro": [10, 10], "BFCL": [13, 16], "HumanEval+": [9, 10], "MBPP+": [7, 10], "IFEval": [13, 16]}
+      }
+    },
+    "strata-fn-iq3xxs.service": {
+      "file": "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+      "speed": {"date": "2026-10", "decode": [72, 102], "prefill": [1753, 2323], "conditions": "4K-60K prompts; low end is prose"},
+      "battery": {
+        "date": "2026-12-16", "loops": 0, "tool_leaks": 0,
+        "sets": {"AIME": [3, 5], "GPQA": [8, 10], "MMLU-Pro": [7, 8], "BFCL": [11, 14], "HumanEval+": [8, 9], "MBPP+": [6, 7], "IFEval": [14, 14]}
+      }
+    },
+    "strata-huihui.service": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "speed": {"date": "2026-12-16", "decode": [135, 135], "conditions": "median over the battery run"},
+      "battery": {
+        "date": "2026-12-16", "loops": 0, "tool_leaks": 2,
+        "sets": {"AIME": [10, 12], "GPQA": [11, 12], "MMLU-Pro": [9, 10], "BFCL": [13, 16], "HumanEval+": [9, 10], "MBPP+": [8, 10], "IFEval": [13, 16]}
+      }
+    },
+    "strata-qwen4.service": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "speed": {"date": "2026-12-16", "decode": [110, 152], "prefill": [2500, 4359], "conditions": "decode up to 32K, prefill 8K-262K; includes the 2026-12-06 smoke run; measured while serving"},
+      "battery": {
+        "date": "2026-12-16", "loops": 0, "tool_leaks": 1,
+        "sets": {"AIME": [9, 12], "GPQA": [12, 12], "MMLU-Pro": [8, 10], "BFCL": [14, 16], "HumanEval+": [9, 10], "MBPP+": [8, 10], "IFEval": [12, 16]}
+      }
+    },
+    "strata-up-atomic.service": {
+      "file": "trunk40.gguf",
+      "speed": {"date": "2026-12-12", "decode": [97.5, 113], "prefill": [4663, 5469], "conditions": "4K-32K prompts, in-file drafter"}
+    },
+    "strata.service": {
+      "file": "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf",
+      "speed": {"date": "2026-12-16", "decode": [79, 79], "conditions": "median over the battery run"},
+      "battery": {
+        "date": "2026-12-16", "loops": 0, "tool_leaks": 0,
+        "sets": {"AIME": [4, 5], "GPQA": [9, 10], "MMLU-Pro": [7, 8], "BFCL": [11, 14], "HumanEval+": [8, 9], "MBPP+": [6, 7], "IFEval": [14, 14]}
+      }
+    },
+    "paiton-qwen4-35b-4bit.service": {
+      "file": "qwen4-35b",
+      "speed": {"date": "2026-12-16", "decode": [203, 230], "prefill": [8700, 9800], "conditions": "one request at a time; decode at 4K-32K, prefill at 8K-262K"}
+    },
+    "radiance-qwen38-27b-iq5r.service": {
+      "file": "qwen3.8-27b-iq5r-v4.rad",
+      "speed": {"date": "2026-12-04", "decode": [63, 145], "prefill": [2100, 2650], "conditions": "1K-59K prompts; low end is prose, high end is code"}
+    }
+  }
+}

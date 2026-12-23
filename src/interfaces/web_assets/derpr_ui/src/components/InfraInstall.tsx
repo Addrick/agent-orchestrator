@@ -8,6 +8,7 @@ import type {
   InfraAction,
   InfraGpuStatus,
 } from '../types/contracts'
+import { gib } from './infraFormat'
 
 // DP-536: hypr's HuggingFace provisioning as a form. hf_search → hf_files →
 // install_model, the same tools hypr calls; the confirm bar and the job list
@@ -36,10 +37,6 @@ function suggestName(path: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48)
-}
-
-function gib(bytes: number): string {
-  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
 }
 
 function errText(e: unknown): string {
@@ -156,8 +153,8 @@ export function InfraInstall({
       : 'VRAM unreadable'
 
   return (
-    <section style={{ marginTop: 18 }}>
-      <div className="infra-h">INSTALL A MODEL from HuggingFace</div>
+    <details className="infra-card">
+      <summary className="infra-h">INSTALL A MODEL from HuggingFace</summary>
       {!enabled ? (
         <div className="dimrow" style={{ fontSize: 12 }}>
           HuggingFace model tools are off on this instance (HF_TOOLS_ENABLED unset).
@@ -304,6 +301,6 @@ export function InfraInstall({
           )}
         </>
       )}
-    </section>
+    </details>
   )
 }
