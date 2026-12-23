@@ -505,6 +505,14 @@ export interface InfraModel {
   size_bytes?: number
   /** DP-538: why the unit cannot be activated (rows in `skipped`). */
   problem?: string
+  bench?: ModelBench
+}
+
+/** DP-556: measured numbers from config/model_benchmarks.json. Ranges are
+ *  [lowest, highest] tok/s; an absent field was never measured. */
+export interface ModelBench {
+  speed?: { date: string; conditions: string; decode?: [number, number]; prefill?: [number, number] }
+  battery?: { date: string; loops: number; tool_leaks: number; sets: Record<string, [number, number]> }
 }
 
 /** DP-538: one inference CT. `as_of`: stopped, its models are the last ones read. */

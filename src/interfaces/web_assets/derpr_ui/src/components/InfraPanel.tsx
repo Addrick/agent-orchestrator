@@ -11,7 +11,9 @@ import type {
   InstallStatusResult,
   SandboxBox,
 } from '../types/contracts'
+import { gib } from './infraFormat'
 import { InfraInstall } from './InfraInstall'
+import { InfraModels } from './InfraModels'
 
 // DP-439 INFRA panel. Spans the chan+convo+insp grid columns like MemoryPanel.
 // Every read/action is the existing proxmox tool, called through
@@ -42,12 +44,6 @@ function loadJobs(): TrackedJob[] {
 
 function jobFinished(t: TrackedJob): boolean {
   return t.job?.state === 'done' || t.job?.state === 'failed'
-}
-
-const KV_NAMES = ['f16', 'q8', 'q4']
-
-function gib(bytes: number): string {
-  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
 }
 
 function jobLine(j: InstallJob): string {
@@ -373,6 +369,10 @@ export function InfraPanel() {
       {/* ---- host strip ---- */}
       <section className="infra-strip">
         <div>
+          <span className="infra-k">serving</span>
+          {(models?.status === 'ok' && models.models.find((m) => m.state === 'active')?.name) || '—'}
+        </div>
+        <div>
           <span className="infra-k">node</span>
           {pve?.status === 'ok' ? pve.uptime || '—' : '—'}
         </div>
@@ -380,6 +380,7 @@ export function InfraPanel() {
           gpu.gpus.map((g) => (
             <div key={g.card}>
               <span className="infra-k">{g.card} vram</span>
+              <meter className="infra-vram" min={0} max={g.vram_total_mib} value={g.vram_used_mib} />
               {(g.vram_used_mib / 1024).toFixed(1)} / {(g.vram_total_mib / 1024).toFixed(1)} GiB
               <span style={{ opacity: 0.6 }}> · {(g.vram_free_mib / 1024).toFixed(1)} free</span>
             </div>
@@ -392,9 +393,74 @@ export function InfraPanel() {
         )}
       </section>
 
+      {/* ---- models ---- */}
+      <section className="infra-card">
+        <div className="infra-h">MODELS on :5001</div>
+        {models?.status === 'error' && <SectionError message={models.message} />}
+        {models?.status === 'ok' && (
+          <InfraModels
+            models={models}
+            canAct={canAct}
+            onActivate={(m) => ask({ action: 'set_active_model', name: m.unit }, modelConfirm(m, hosts))}
+          />
+        )}
+      </section>
+
+      {/* ---- node jobs (DP-536) ---- */}
+      {jobs.length > 0 && (
+        <section className="infra-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="infra-h">MODEL JOBS</div>
+            <div className="grow" />
+            {jobs.some(jobFinished) && (
+              <button className="btn" onClick={() => setJobs((js) => js.filter((j) => !jobFinished(j)))}>
+                forget finished
+              </button>
+            )}
+          </div>
+          <table className="infra-table">
+            <tbody>
+              {jobs.map((t) => {
+                const state = t.job?.state
+                return (
+                  <tr key={t.job_id}>
+                    <td>
+                      <span className={'infra-dot' + (state === 'done' ? ' on' : '')} />
+                      {t.label}
+                      <div style={{ fontSize: 11, opacity: 0.5 }}>{t.job_id}</div>
+                    </td>
+                    <td style={{ fontSize: 12, color: state === 'failed' || t.error ? 'var(--danger)' : undefined }}>
+                      {t.error ? t.error : t.job ? jobLine(t.job) : 'not read yet'}
+                      {state === 'done' && (
+                        <div style={{ fontSize: 11, opacity: 0.7 }}>
+                          {doneHint(t.job?.kind)}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <button className="btn" disabled={!operator} onClick={() => void checkJob(t.job_id)}>
+                        check
+                      </button>{' '}
+                      <button className="btn" onClick={() => setJobs((js) => js.filter((j) => j.job_id !== t.job_id))}>
+                        forget
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {/* ---- install a model (DP-536) ---- */}
+      {status?.enabled && (
+        <InfraInstall gpu={gpu} enabled={!!status.hf_enabled} canAct={canAct} ask={ask} />
+      )}
+
       <div className="infra-grid">
         {/* ---- guests ---- */}
-        <section>
+        <section className="infra-card">
           <div className="infra-h">GUESTS</div>
           {pve?.status === 'error' && <SectionError message={pve.message} />}
           {pve?.status === 'ok' && (
@@ -456,209 +522,65 @@ export function InfraPanel() {
           )}
         </section>
 
-        {/* ---- models ---- */}
-        <section>
-          <div className="infra-h">MODELS on :5001</div>
-          {models?.status === 'error' && <SectionError message={models.message} />}
-          {models?.status === 'ok' && (
-            <>
-              {hosts.map((h) =>
-                h.running && !h.error ? null : (
-                  <div key={h.vmid} className="dimrow" style={{ fontSize: 11 }}>
-                    CT{h.vmid}: {h.error || `stopped; models as of ${new Date(h.as_of ?? '').toLocaleString()}`}
+        {/* ---- sandbox network (DP-465) ---- */}
+        {net && (
+          <section className="infra-card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div className="infra-h">SANDBOX NETWORK</div>
+              <div className="grow" />
+              {/* DP-532: latest codr ticket's project → dt21 folder, no stagr turn needed. */}
+              <button className="btn" disabled={!canAct} onClick={copyCodr}>
+                copy codr&apos;s latest work to dt21
+              </button>
+            </div>
+            {net.status === 'error' && <SectionError message={net.message} />}
+            {net.status === 'ok' &&
+              net.boxes.map((b, i) =>
+                b.status === 'error' ? (
+                  <SectionError key={i} message={b.message} />
+                ) : (
+                  <div key={b.box} style={{ marginBottom: 12 }}>
+                    <table className="infra-table">
+                      <tbody>
+                        <tr>
+                          <td style={{ width: 80 }}>{b.box}-vm</td>
+                          {netSwitch(b, 'lan')}
+                          {netSwitch(b, 'wan')}
+                        </tr>
+                      </tbody>
+                    </table>
+                    {[...b.lan_connections.map((c) => `LAN ${c}`), ...b.wan_connections.map((c) => `WAN ${c}`)].map(
+                      (c, i) => (
+                        // Index key: two tunnels to one host print the same line.
+                        <div key={i} className="dimrow" style={{ fontSize: 11 }}>
+                          open: {c}
+                        </div>
+                      ),
+                    )}
+                    {b.errors &&
+                      Object.entries(b.errors).map(([k, v]) => (
+                        <div key={k} className="dimrow" style={{ color: 'var(--danger)', fontSize: 11 }}>
+                          {k}: {v}
+                        </div>
+                      ))}
+                    {b.allowlist && (
+                      <details style={{ fontSize: 11 }}>
+                        <summary>WAN allowlist</summary>
+                        <pre style={{ margin: 0 }}>{b.allowlist}</pre>
+                      </details>
+                    )}
+                    {b.log.length > 0 && (
+                      <details style={{ fontSize: 11 }}>
+                        <summary>proxy log ({b.log.length})</summary>
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{b.log.join('\n')}</pre>
+                      </details>
+                    )}
                   </div>
                 ),
               )}
-              {models.models.length === 0 && (
-                <div className="dimrow">No switchable models reported.</div>
-              )}
-              <table className="infra-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', opacity: 0.6, fontSize: 11 }}>
-                    <th>model</th>
-                    <th>engine</th>
-                    <th>file</th>
-                    <th>tier</th>
-                    <th>ctx · kv</th>
-                    <th>state</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {models.models.map((m) => {
-                    const active = m.state === 'active'
-                    return (
-                      <tr key={m.unit}>
-                        <td title={m.unit}>
-                          <span className={'infra-dot' + (active ? ' on' : '')} />
-                          {m.name}
-                        </td>
-                        <td style={{ opacity: 0.7, whiteSpace: 'nowrap' }}>
-                          {m.engine || ''}
-                          {m.host_vmid ? ` · CT${m.host_vmid}` : ''}
-                        </td>
-                        <td style={{ opacity: 0.7, fontSize: 11, overflowWrap: 'anywhere' }}>
-                          {m.file || ''}
-                          {m.size_bytes ? ` (${gib(m.size_bytes)})` : ''}
-                        </td>
-                        <td>
-                          <span
-                            className="pill"
-                            title={
-                              m.tier === 'cold'
-                                ? 'cold archive tier: activating promotes it to the hot tier first, which takes minutes'
-                                : 'hot tier: switches straight away'
-                            }
-                          >
-                            {m.tier}
-                          </span>
-                          {m.pinned && <span className="pill">pinned</span>}
-                        </td>
-                        <td style={{ opacity: 0.7 }}>
-                          {m.contextsize ? `${Math.round(m.contextsize / 1024)}k ctx` : ''}
-                          {m.quantkv !== undefined ? ` · kv ${KV_NAMES[m.quantkv] ?? m.quantkv}` : ''}
-                        </td>
-                        <td style={{ opacity: 0.7 }}>{m.state}</td>
-                        <td style={{ textAlign: 'right' }}>
-                          {active ? (
-                            <span style={{ color: 'var(--ok)', fontSize: 11 }}>active</span>
-                          ) : (
-                            <button
-                              className="btn"
-                              disabled={!canAct}
-                              onClick={() =>
-                                ask({ action: 'set_active_model', name: m.unit }, modelConfirm(m, hosts))
-                              }
-                            >
-                              activate
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-              {models.skipped?.map((m) => (
-                <div key={m.unit} className="dimrow" style={{ fontSize: 11 }}>
-                  {m.unit} (CT{m.host_vmid}): {m.problem}
-                </div>
-              ))}
-            </>
-          )}
-        </section>
+          </section>
+        )}
       </div>
-
-      {/* ---- install a model (DP-536) ---- */}
-      {status?.enabled && (
-        <InfraInstall gpu={gpu} enabled={!!status.hf_enabled} canAct={canAct} ask={ask} />
-      )}
-
-      {/* ---- node jobs (DP-536) ---- */}
-      {jobs.length > 0 && (
-        <section style={{ marginTop: 18 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div className="infra-h">MODEL JOBS</div>
-            <div className="grow" />
-            {jobs.some(jobFinished) && (
-              <button className="btn" onClick={() => setJobs((js) => js.filter((j) => !jobFinished(j)))}>
-                forget finished
-              </button>
-            )}
-          </div>
-          <table className="infra-table">
-            <tbody>
-              {jobs.map((t) => {
-                const state = t.job?.state
-                return (
-                  <tr key={t.job_id}>
-                    <td>
-                      <span className={'infra-dot' + (state === 'done' ? ' on' : '')} />
-                      {t.label}
-                      <div style={{ fontSize: 11, opacity: 0.5 }}>{t.job_id}</div>
-                    </td>
-                    <td style={{ fontSize: 12, color: state === 'failed' || t.error ? 'var(--danger)' : undefined }}>
-                      {t.error ? t.error : t.job ? jobLine(t.job) : 'not read yet'}
-                      {state === 'done' && (
-                        <div style={{ fontSize: 11, opacity: 0.7 }}>
-                          {doneHint(t.job?.kind)}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button className="btn" disabled={!operator} onClick={() => void checkJob(t.job_id)}>
-                        check
-                      </button>{' '}
-                      <button className="btn" onClick={() => setJobs((js) => js.filter((j) => j.job_id !== t.job_id))}>
-                        forget
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {/* ---- sandbox network (DP-465) ---- */}
-      {net && (
-        <section style={{ marginTop: 18 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div className="infra-h">SANDBOX NETWORK</div>
-            <div className="grow" />
-            {/* DP-532: latest codr ticket's project → dt21 folder, no stagr turn needed. */}
-            <button className="btn" disabled={!canAct} onClick={copyCodr}>
-              copy codr&apos;s latest work to dt21
-            </button>
-          </div>
-          {net.status === 'error' && <SectionError message={net.message} />}
-          {net.status === 'ok' &&
-            net.boxes.map((b, i) =>
-              b.status === 'error' ? (
-                <SectionError key={i} message={b.message} />
-              ) : (
-                <div key={b.box} style={{ marginBottom: 12 }}>
-                  <table className="infra-table">
-                    <tbody>
-                      <tr>
-                        <td style={{ width: 80 }}>{b.box}-vm</td>
-                        {netSwitch(b, 'lan')}
-                        {netSwitch(b, 'wan')}
-                      </tr>
-                    </tbody>
-                  </table>
-                  {[...b.lan_connections.map((c) => `LAN ${c}`), ...b.wan_connections.map((c) => `WAN ${c}`)].map(
-                    (c, i) => (
-                      // Index key: two tunnels to one host print the same line.
-                      <div key={i} className="dimrow" style={{ fontSize: 11 }}>
-                        open: {c}
-                      </div>
-                    ),
-                  )}
-                  {b.errors &&
-                    Object.entries(b.errors).map(([k, v]) => (
-                      <div key={k} className="dimrow" style={{ color: 'var(--danger)', fontSize: 11 }}>
-                        {k}: {v}
-                      </div>
-                    ))}
-                  {b.allowlist && (
-                    <details style={{ fontSize: 11 }}>
-                      <summary>WAN allowlist</summary>
-                      <pre style={{ margin: 0 }}>{b.allowlist}</pre>
-                    </details>
-                  )}
-                  {b.log.length > 0 && (
-                    <details style={{ fontSize: 11 }}>
-                      <summary>proxy log ({b.log.length})</summary>
-                      <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{b.log.join('\n')}</pre>
-                    </details>
-                  )}
-                </div>
-              ),
-            )}
-        </section>
-      )}
     </div>
   )
 }

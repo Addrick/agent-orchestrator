@@ -36,6 +36,10 @@ DP-540 adds the LOGS panel's two lookups, ``list_containers`` and
 ``container_logs``. Logs hold customer mail and prompts, so they must stay
 lookups (operator-gated POSTs) and never join the open status GET.
 
+DP-556 joins measured speed and battery scores onto the ``list_models`` rows
+from ``config/model_benchmarks.json``. Display only: the tool result ``hypr``
+reads is unchanged.
+
 ``offered`` is the exposure policy for this caller (DP-404): the fixed set
 below, intersected with what is actually registered. A tool outside it is
 refused by ``execute_tool`` itself, so the route cannot be used to reach an
@@ -45,12 +49,19 @@ arbitrary handler by naming it.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from typing import TYPE_CHECKING, Any, Dict, FrozenSet, Optional, Tuple
 
+from config.global_config import CONFIG_DIR
 from src.deferral_kinds import without_declaration
 
 if TYPE_CHECKING:
     from src.tools.tool_manager import ToolManager
+
+logger = logging.getLogger(__name__)
+
+BENCHMARKS_FILE = CONFIG_DIR / "model_benchmarks.json"
 
 #: Reads the status route gathers. Ungated tools — the same ones a persona may
 #: call without a park.
@@ -117,6 +128,37 @@ def _unwrap(envelope: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "error", "message": f"unexpected tool result: {result!r}"}
 
 
+def _load_benchmarks() -> Dict[str, Any]:
+    """The measured numbers by unit; ``{}`` if unreadable, so the model list
+    itself never depends on them."""
+    try:
+        units = json.loads(BENCHMARKS_FILE.read_text(encoding="utf-8"))["units"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        logger.warning("model benchmarks unreadable: %s", e)
+        return {}
+    return units if isinstance(units, dict) else {}
+
+
+def _with_benchmarks(models: Dict[str, Any]) -> Dict[str, Any]:
+    """``models`` with ``bench`` on each measured row. A unit that now serves a
+    different model gets none: the numbers belong to the old one. ``size_bytes``
+    is compared too because ``file`` is a basename, and a stock model and its
+    abliterated build can share one."""
+    rows = models.get("models")
+    if not isinstance(rows, list):
+        return models
+    units = _load_benchmarks()
+    out = []
+    for row in rows:
+        entry = units.get(row.get("unit"))
+        if isinstance(entry, dict) and all(
+            entry.get(k) and entry[k] == row.get(k) for k in ("file", "size_bytes")
+        ):
+            row = {**row, "bench": {k: entry[k] for k in ("speed", "battery") if k in entry}}
+        out.append(row)
+    return {**models, "models": out}
+
+
 async def read_status(tool_manager: "ToolManager") -> Dict[str, Any]:
     """Run the reads concurrently; each section succeeds or fails alone."""
     offered = _offered(tool_manager)
@@ -124,7 +166,7 @@ async def read_status(tool_manager: "ToolManager") -> Dict[str, Any]:
         tool_manager.execute_tool(name, offered) for name in INFRA_READS
     ))
     pve, gpu, models, net = (_unwrap(e) for e in envelopes)
-    return {"pve": pve, "gpu": gpu, "models": models, "net": net}
+    return {"pve": pve, "gpu": gpu, "models": _with_benchmarks(models), "net": net}
 
 
 def validate_action(body: Any) -> Tuple[Optional[str], Dict[str, Any], Optional[str]]:

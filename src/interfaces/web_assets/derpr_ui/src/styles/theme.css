@@ -731,11 +731,32 @@ body.persona-blocked .secbanner { display: block; }
   font-family: var(--mono); font-size: 12px; color: var(--ink-2);
 }
 .infra-k { color: var(--ink-faint); margin-right: 8px; text-transform: uppercase; font-size: 10px; letter-spacing: 0.6px; }
-.infra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 24px; }
-.infra-h { font-size: 12px; opacity: 0.7; margin-bottom: 8px; }
+.infra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; align-items: start; }
+.infra .grow { flex: 1; }
+.infra-card {
+  padding: 12px 14px; margin-bottom: 14px; min-width: 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.infra-grid > .infra-card { margin-bottom: 0; }
+.infra-card .dimrow { padding: 4px 8px; }
+.infra-h { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; color: var(--ink-dim); margin-bottom: 8px; }
+details > .infra-h { cursor: pointer; }
+details:not([open]) > .infra-h { margin-bottom: 0; }
+.infra-vram { width: 90px; height: 8px; margin-right: 8px; vertical-align: middle; }
 .infra-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .infra-table td { padding: 5px 8px; border-top: 1px solid var(--line); }
+.infra-table th { padding: 4px 8px; text-align: left; font-weight: 400; font-size: 10.5px; color: var(--ink-dim); white-space: nowrap; }
 .infra-table .btn { padding: 4px 10px; }
+.infra-scroll { overflow-x: auto; }
+.infra-models td { white-space: nowrap; color: var(--ink-2); font-size: 12px; }
+.infra-models tr.on td { background: var(--ok-bg); }
+.infra-models td.model { width: 100%; max-width: 0; min-width: 190px; color: var(--ink); }
+.infra-models td.model > div { overflow: hidden; text-overflow: ellipsis; }
+.infra-models .file { padding-left: 15px; font-size: 10.5px; color: var(--ink-dim); }
+.infra-models .pill { margin-left: 6px; }
+.infra-models .none { color: var(--ink-faint); }
+.infra-range { position: relative; width: 84px; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--panel-3); }
+.infra-range > i { position: absolute; top: 0; height: 100%; min-width: 3px; border-radius: 2px; background: var(--accent); }
 .pill.infra-on { color: var(--ok); border-color: rgba(132,207,143,0.45); }
 .infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; background: var(--line-2); }
 .infra-dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
