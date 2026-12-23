@@ -153,7 +153,7 @@ export function Conversation({ store }: { store: PortalStore }) {
           {persona ? `${persona.display_name || persona.name} · ${persona.name}` : '—'}
         </span>
         {persona && (
-          <>
+          <div className="chips">
             <span className="chip">
               <span className="dot" />
               {persona.model_name}
@@ -169,7 +169,7 @@ export function Conversation({ store }: { store: PortalStore }) {
             {persona.security_blocked && (
               <span className="chip blocked">security-blocked</span>
             )}
-          </>
+          </div>
         )}
         <span className="grow" />
         <div className="seg">
@@ -185,7 +185,7 @@ export function Conversation({ store }: { store: PortalStore }) {
             className={viewMode === 'context' ? 'on' : ''}
             onClick={() => setViewMode('context')}
           >
-            CONTEXT ↦ LLM
+            CONTEXT<span className="wide-only"> ↦ LLM</span>
           </button>
         </div>
       </div>

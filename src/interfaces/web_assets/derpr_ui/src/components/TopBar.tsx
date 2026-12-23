@@ -24,12 +24,13 @@ function OperatorToken() {
         onClick={() => { setValue(getControlToken()); setEditing(true) }}
       >
         <span className="dot" style={active ? undefined : { background: 'var(--write)', boxShadow: '0 0 7px var(--write)' }} />
-        {active ? 'operator ✓' : 'operator: locked'}
+        <span className="wide-only">{active ? 'operator ✓' : 'operator: locked'}</span>
+        <span className="narrow-only">{active ? 'op' : 'locked'}</span>
       </button>
     )
   }
   return (
-    <span className="stat" style={{ gap: 4 }}>
+    <span className="stat token-edit" style={{ gap: 4 }}>
       <input
         type="password"
         autoFocus
@@ -76,15 +77,19 @@ export function TopBar({ store, collapsed, toggle, onNewPersona }: Props) {
       </label>
 
       <button className="newpersona-btn" title="create a new persona" onClick={onNewPersona}>
-        + new
+        +<span className="wide-only"> new</span>
       </button>
 
       <div className="spacer" />
 
       <div className="statgrp">
-        <span className="stat" title="connection">
+        <span className={'stat conn' + (offline ? ' offline' : '')} title="connection">
           <span className="dot" style={offline ? { background: 'var(--write)', boxShadow: '0 0 7px var(--write)' } : undefined} />
-          {offline ? 'mock · offline' : 'kcpp · engine:5003'}
+          {offline ? (
+            <span className="wide-only">mock · offline</span>
+          ) : (
+            'kcpp · engine:5003'
+          )}
         </span>
         <span className="stat route">
           <span className="dot" />

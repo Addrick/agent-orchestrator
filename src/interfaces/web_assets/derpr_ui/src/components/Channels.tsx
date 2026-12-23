@@ -4,6 +4,8 @@ import { fmtWhen, fmtWhenFull } from '../state/util'
 
 interface Props {
   store: PortalStore
+  // A channel was chosen or created: on a phone the drawer closes (DP-557).
+  onPicked: () => void
 }
 
 /** Channel rail (DP-136 6b). Lists the persona's channels grouped by source,
@@ -13,13 +15,14 @@ interface Props {
  *
  *  DP-523: under a merged memory mode every channel shows the same
  *  conversation, so the rail says so and offers no switch or new channel. */
-export function Channels({ store }: Props) {
+export function Channels({ store, onPicked }: Props) {
   const { channels, activeChannel, channelsMerged, switchChannel, newChannel, persona } = store
   const [filter, setFilter] = useState('')
 
   const onNew = () => {
     const name = window.prompt('New channel name (web_ui prefix added if absent):')
     if (name === null) return
+    onPicked()
     void newChannel(name).catch((err) => {
       console.error('Failed to create channel:', err)
     })
@@ -69,7 +72,10 @@ export function Channels({ store }: Props) {
                   'chanitem' + (it.channel === activeChannel ? ' active' : '')
                 }
                 disabled={channelsMerged}
-                onClick={() => void switchChannel(it.channel)}
+                onClick={() => {
+                  onPicked()
+                  void switchChannel(it.channel)
+                }}
               >
                 <div className="av">{it.label.slice(0, 2).toUpperCase()}</div>
                 <div className="ci">

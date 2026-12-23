@@ -6,6 +6,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: dark; /* native controls and links default to light otherwise */
   --bg:        #0d0f14;
   --panel:     #12151d;
   --panel-2:   #161a24;
@@ -265,6 +266,7 @@ body.resizing.rows { cursor: row-resize; }
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
 .convohead .av { width: 26px; height: 26px; border-radius: 6px; background: var(--accent-bg); border: 1px solid var(--accent-dim); color: var(--accent); display: grid; place-items: center; font-size: 9.5px; font-weight: 700; }
+.convohead .chips { display: contents; }
 .convohead .title { font-size: 13px; color: var(--ink); }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; padding: 4px 9px; border-radius: 100px;
@@ -301,7 +303,7 @@ body.resizing.rows { cursor: row-resize; }
 .lbl { font-size: 9px; letter-spacing: 1.3px; text-transform: uppercase; color: var(--ink-faint); }
 .sysrow .lbl { color: var(--accent); }
 .sysrow .text { color: var(--ink-2); font-size: 12px; line-height: 1.55; font-family: var(--sans); white-space: pre-wrap; }
-.mini { font-size: 9.5px; color: var(--ink-faint); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.mini { background: none; font-size: 9.5px; color: var(--ink-faint); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
 .mini:hover { color: var(--ink-2); border-color: var(--line-2); }
 
 /* LTM injected row (from /ltm_block, NOT a chunk) */
@@ -344,7 +346,10 @@ body.resizing.rows { cursor: row-resize; }
 .msg .text .md li, .msg .text .md li > p { margin: 0; }
 .msg .text .md h1, .msg .text .md h2, .msg .text .md h3, .msg .text .md h4 { margin: 0.7em 0 0.35em; line-height: 1.3; }
 .msg .text .md blockquote { margin: 0 0 0.55em; padding-left: 9px; border-left: 2px solid var(--line-2); color: var(--ink-2); }
-.msg .text .md pre { margin: 0 0 0.55em; }
+.msg .text .md pre { margin: 0 0 0.55em; overflow-x: auto; }
+.msg .text .md table { display: block; max-width: 100%; overflow-x: auto; }
+.msg .text .md img { max-width: 100%; }
+.msg .text .md .katex-display { overflow-x: auto; overflow-y: hidden; }
 .msg .text .md > *:first-child { margin-top: 0; }
 .msg .text .md > *:last-child { margin-bottom: 0; }
 

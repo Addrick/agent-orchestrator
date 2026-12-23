@@ -145,10 +145,10 @@ export function MemoryPanel() {
 
   return (
     <div
-      className="col convo"
+      className="col convo page"
       style={{ gridColumn: '2 / 5', overflow: 'auto', padding: '16px 20px' }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+      <div className="page-row" style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
         <h2 style={{ margin: 0, fontSize: 15, letterSpacing: 0.5 }}>◈ MEMORY — Imports</h2>
         <div className="grow" />
         <select
@@ -189,13 +189,13 @@ export function MemoryPanel() {
       <section style={{ marginBottom: 20 }}>
         <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 8 }}>ADD DOCUMENTS</div>
         <div style={{ display: 'grid', gap: 10, maxWidth: 720 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="page-row" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input ref={fileRef} type="file" accept=".md,.txt,.json" multiple className="field" />
             <button className="btn" disabled={busy || !bank} onClick={onUpload}>
               Upload (.md/.txt/.json kobold export)
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="page-row" style={{ display: 'flex', gap: 8 }}>
             <input
               className="field"
               placeholder="https://example.com/doc.md"
@@ -207,7 +207,7 @@ export function MemoryPanel() {
               Fetch URL
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="page-row" style={{ display: 'flex', gap: 8 }}>
             <input
               className="field"
               placeholder="server path (file or dir)"
