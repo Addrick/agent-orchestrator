@@ -23,7 +23,7 @@
 
 .drawer-scrim, .narrow-only { display: none; }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-width: 959px) and (max-height: 480px) {
   /* ---- shell ---- */
   #root, .app { height: var(--app-h, 100dvh); }
   .app { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
@@ -132,7 +132,7 @@
   .confirm .lbl, .confirm .note { flex-basis: 100%; margin: 0; }
   .editbox { min-height: 35dvh; }
   .editbar { flex-wrap: wrap; }
-  .ltmdock { padding: 10px 12px; max-height: 35dvh; }
+  .ltmdock { padding: 10px 12px; max-height: calc(var(--app-h, 100dvh) * .35); }
 
   /* ---- composer ---- */
   .composer { padding: 8px 10px; }
@@ -178,13 +178,15 @@
   .logs-line { flex-wrap: wrap; gap: 0 10px; }
 }
 
-/* Phone on its side: spend the little height there is on the transcript. */
-@media (max-width: 900px) and (max-height: 480px) {
+/* Phone on its side: spend the little height there is on the transcript. The
+   min-width keeps out an upright Android phone whose keyboard is open. */
+@media (min-width: 481px) and (max-width: 959px) and (max-height: 480px) {
   .statusline-stack, .statusline, .budget { display: none; }
   .topbar { height: 44px; }
   .topbar .cbtn, .persona-pick, .newpersona-btn, .topbar .stat { height: 36px; }
-  body.kb-open .topbar, body.kb-open .convohead { display: none; }
+  /* Hiding the bar while its token field has focus would close the keyboard. */
+  body.kb-open .topbar:not(:focus-within), body.kb-open .convohead { display: none; }
 }
-@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) {
   .body > .col.chan, .body > .col.insp { transition: none; }
 }

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 
-// Must match the max-width in styles/mobile.css. Covers phones both ways up and
+// Must match the main query in styles/mobile.css. Covers phones both ways up and
 // portrait tablets: below it the four desktop columns leave no room to read.
-const MOBILE_QUERY = '(max-width: 900px)'
+// Large phones on their side are 901-956px wide, hence the second clause; it
+// stops short of 960px tablets, which get this short when their keyboard opens.
+const MOBILE_QUERY = '(max-width: 900px), (max-width: 959px) and (max-height: 480px)'
 
 export function useMobile(): boolean {
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches)
