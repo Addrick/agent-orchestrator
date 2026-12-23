@@ -141,7 +141,9 @@ def _load_benchmarks() -> Dict[str, Any]:
 
 def _with_benchmarks(models: Dict[str, Any]) -> Dict[str, Any]:
     """``models`` with ``bench`` on each measured row. A unit that now serves a
-    different file gets none: the numbers belong to the old one."""
+    different model gets none: the numbers belong to the old one. ``size_bytes``
+    is compared too because ``file`` is a basename, and a stock model and its
+    abliterated build can share one."""
     rows = models.get("models")
     if not isinstance(rows, list):
         return models
@@ -149,7 +151,9 @@ def _with_benchmarks(models: Dict[str, Any]) -> Dict[str, Any]:
     out = []
     for row in rows:
         entry = units.get(row.get("unit"))
-        if entry and entry.get("file") == row.get("file"):
+        if isinstance(entry, dict) and all(
+            entry.get(k) and entry[k] == row.get(k) for k in ("file", "size_bytes")
+        ):
             row = {**row, "bench": {k: entry[k] for k in ("speed", "battery") if k in entry}}
         out.append(row)
     return {**models, "models": out}

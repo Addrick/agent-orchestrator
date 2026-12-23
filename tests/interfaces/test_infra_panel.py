@@ -251,18 +251,22 @@ def test_benchmarks_attach_only_while_the_unit_serves_the_measured_file(monkeypa
     """DP-556: a repointed unit must not show the old model's numbers."""
     path = tmp_path / "b.json"
     path.write_text(json.dumps({"units": {
-        "a.service": {"file": "a.gguf", "speed": {"decode": [1, 2]}},
-        "b.service": {"file": "old.gguf", "speed": {"decode": [3, 4]}},
+        "a.service": {"file": "a.gguf", "size_bytes": 10, "speed": {"decode": [1, 2]}},
+        "b.service": {"file": "old.gguf", "size_bytes": 10, "speed": {"decode": [3, 4]}},
+        "same-name.service": {"file": "a.gguf", "size_bytes": 10, "speed": {"decode": [5, 6]}},
+        "malformed.service": [79, 79],
     }}), encoding="utf-8")
     monkeypatch.setattr(infra_panel, "BENCHMARKS_FILE", path)
     models = {"status": "ok", "models": [
-        {"unit": "a.service", "file": "a.gguf"},
-        {"unit": "b.service", "file": "new.gguf"},
+        {"unit": "a.service", "file": "a.gguf", "size_bytes": 10},
+        {"unit": "b.service", "file": "new.gguf", "size_bytes": 10},
+        {"unit": "same-name.service", "file": "a.gguf", "size_bytes": 11},
+        {"unit": "malformed.service", "file": "a.gguf", "size_bytes": 10},
         {"unit": "c.service"},
     ]}
     rows = infra_panel._with_benchmarks(models)["models"]
     assert rows[0]["bench"] == {"speed": {"decode": [1, 2]}}
-    assert "bench" not in rows[1] and "bench" not in rows[2]
+    assert not any("bench" in row for row in rows[1:])
 
     path.write_text("not json", encoding="utf-8")
     assert infra_panel._with_benchmarks(models) == models
@@ -273,7 +277,7 @@ def test_shipped_benchmarks_are_well_formed():
     units = infra_panel._load_benchmarks()
     assert units
     for unit, entry in units.items():
-        assert unit.endswith(".service") and entry["file"], unit
+        assert unit.endswith(".service") and entry["file"] and entry["size_bytes"] > 0, unit
         speed = entry["speed"]
         assert speed["date"] and speed["conditions"], unit
         for key in ("decode", "prefill"):
