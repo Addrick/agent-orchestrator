@@ -27,7 +27,9 @@ const KEYBOARD_MIN_PX = 150
 export function useKeyboardViewport(mobile: boolean): void {
   useEffect(() => {
     const vv = window.visualViewport
-    if (!mobile || !vv) return
+    // No touch, no on-screen keyboard: making a desktop window shorter while
+    // typing must not count as one, since nothing would then clear `kb-open`.
+    if (!mobile || !vv || !window.matchMedia('(pointer: coarse)').matches) return
     const root = document.documentElement
     // Tallest viewport seen per width, i.e. per orientation: Android shrinks
     // the window itself, so there is no other keyboard-free height to compare.

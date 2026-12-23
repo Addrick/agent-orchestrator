@@ -186,6 +186,15 @@
   .topbar .cbtn, .persona-pick, .newpersona-btn, .topbar .stat { height: 36px; }
   /* Hiding the bar while its token field has focus would close the keyboard. */
   body.kb-open .topbar:not(:focus-within), body.kb-open .convohead { display: none; }
+  /* Stacked, the list and the controls leave the log itself no height. */
+  .logs-grid { grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .logs-list {
+    display: block; padding: 0 6px 0 0;
+    border-right: 1px solid var(--line); border-bottom: 0;
+  }
+  .logs-item { width: 100%; max-width: none; margin-bottom: 4px; }
+  .logs-bar { flex-wrap: nowrap; }
+  .logs-bar .ctrl:first-child { flex-basis: 0 !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   .body > .col.chan, .body > .col.insp { transition: none; }
