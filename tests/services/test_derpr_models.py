@@ -83,7 +83,7 @@ class FakeNode:
         touch("models/strata/flash.gguf")
         (self.root / "models/strata/pack").mkdir()
         touch("models/strata/q4/atomic.json", preset(
-            "/opt/strata/q4/engine/strata", "/opt/models/qwen4/a-00001-of-00002.gguf"))
+            "/opt/strata/Strata/components/q4-lite/strata", "/opt/models/qwen4/a-00001-of-00002.gguf"))
         touch("models/strata/Strata/dau.json", preset(
             "/opt/strata/Strata/engine/strata", "/opt/strata/flash.gguf"))
 
