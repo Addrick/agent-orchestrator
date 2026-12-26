@@ -215,6 +215,28 @@ def test_every_engine_is_listed_including_stopped_cts(node):
     assert [h["vmid"] for h in inv["hosts"] if h.get("as_of")] == ["101", "103"]
 
 
+@pytest.mark.parametrize("engine, args, extra", [
+    ("glimmer", ["--ctx", "131072", "--kv", "q8_0", "--draft", "/opt/models/draft.bin"], {}),
+    ("nemochonk", ["--ctx", "131072", "--kv", "q8_0"], {"nemochonk_dmtp5": "/opt/models/draft.bin"}),
+])
+def test_a_per_model_strata_engine_is_listed(node, engine, args, extra):
+    """DP-559: these engines say --model/--ctx, and were skipped as naming no model."""
+    models = node.root / "models"
+    (models / "m.gguf").write_text("x" * 10, encoding="utf-8")
+    (models / "draft.bin").write_text("x" * 5, encoding="utf-8")
+    (models / "strata/new.json").write_text(json.dumps({
+        "exe": f"/opt/strata/v0244/{engine}/strata-{engine}",
+        "args": ["--model", "/opt/models/m.gguf", *args], **extra}), encoding="utf-8")
+    unit = f"strata-{engine}-x.service"
+    node.units["102"][unit] = node.unit(node.strata("new.json"))
+    row = next(m for m in inventory()["models"] if m["unit"] == unit)
+    assert {k: row[k] for k in ("engine", "file", "size_bytes", "contextsize", "quantkv")} == {
+        "engine": f"strata-{engine}", "file": "m.gguf", "size_bytes": 15,
+        "contextsize": 131072, "quantkv": 1}
+    (models / "draft.bin").unlink()
+    assert unit in {m["unit"] for m in inventory()["skipped"]}
+
+
 def test_a_stopped_ct_never_read_says_so_rather_than_looking_empty(node):
     hosts = {h["vmid"]: h for h in inventory()["hosts"]}
     assert "never been read" in hosts["101"]["error"]

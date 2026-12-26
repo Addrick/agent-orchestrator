@@ -1439,8 +1439,8 @@ redeploy. Write the unit however you like — `--model <path>` and
 `--model=<path>` are both read — and give it a `--port` if it is not meant to
 serve `:5001`, which keeps it out of the swap set entirely.
 
-**One model list, three containers (DP-538).** CT101 runs koboldcpp, CT102 Strata (two
-builds: `strata-flashnext` and `strata-q4lite`, for different model families) and CT103
+**One model list, three containers (DP-538).** CT101 runs koboldcpp, CT102 Strata (four
+builds: `strata-flashnext`, `strata-q4lite`, `strata-glimmer` and `strata-nemochonk`, for different model families) and CT103
 Radiance or Paiton vLLM (DP-549: Qwen4-35B-A3B 4-bit, unit `paiton-<name>`). They share one GPU, so one runs at a time, but their models are one list: every row
 carries its `engine` and `host_vmid`, and any of them can be activated.
 
