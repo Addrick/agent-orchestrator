@@ -83,7 +83,7 @@ class FakeNode:
         touch("models/strata/flash.gguf")
         (self.root / "models/strata/pack").mkdir()
         touch("models/strata/q4/atomic.json", preset(
-            "/opt/strata/q4/engine/strata", "/opt/models/qwen4/a-00001-of-00002.gguf"))
+            "/opt/strata/Strata/components/q4-lite/strata", "/opt/models/qwen4/a-00001-of-00002.gguf"))
         touch("models/strata/Strata/dau.json", preset(
             "/opt/strata/Strata/engine/strata", "/opt/strata/flash.gguf"))
 
@@ -225,7 +225,7 @@ def test_a_per_model_strata_engine_is_listed(node, engine, args, extra):
     (models / "m.gguf").write_text("x" * 10, encoding="utf-8")
     (models / "draft.bin").write_text("x" * 5, encoding="utf-8")
     (models / "strata/new.json").write_text(json.dumps({
-        "exe": f"/opt/strata/v0244/{engine}/strata-{engine}",
+        "exe": f"/opt/strata/Strata/components/{engine}/strata-{engine}",
         "args": ["--model", "/opt/models/m.gguf", *args], **extra}), encoding="utf-8")
     unit = f"strata-{engine}-x.service"
     node.units["102"][unit] = node.unit(node.strata("new.json"))
