@@ -225,7 +225,7 @@ def test_a_per_model_strata_engine_is_listed(node, engine, args, extra):
     (models / "m.gguf").write_text("x" * 10, encoding="utf-8")
     (models / "draft.bin").write_text("x" * 5, encoding="utf-8")
     (models / "strata/new.json").write_text(json.dumps({
-        "exe": f"/opt/strata/v0244/{engine}/strata-{engine}",
+        "exe": f"/opt/strata/Strata/components/{engine}/strata-{engine}",
         "args": ["--model", "/opt/models/m.gguf", *args], **extra}), encoding="utf-8")
     unit = f"strata-{engine}-x.service"
     node.units["102"][unit] = node.unit(node.strata("new.json"))
