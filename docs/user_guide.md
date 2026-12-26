@@ -2054,7 +2054,8 @@ required.
 
 Disabled by default. Enable with `PVE_TOOLS_ENABLED=true` and mount the pve SSH
 key into the container. Config knobs: `PVE_SSH_HOST`/`PVE_SSH_USER`/`PVE_SSH_KEY`/
-`PVE_SSH_TIMEOUT` (the node + how to reach it; `PVE_SSH_HOST` has no default, and until it is
+`PVE_SSH_TIMEOUT` / `PVE_SSH_BIN` (the node + how to reach it; on Windows, if every call
+ends in `ssh timed out`, set `PVE_SSH_BIN=C:/Program Files/Git/usr/bin/ssh.exe`; `PVE_SSH_HOST` has no default, and until it is
 set every call returns "node address is not configured") and `PVE_MODEL_HOST_VMID` (GPU
 container id whose systemd units bind `:5001`). When disabled, every tool call
 returns a clear "disabled" error instead of attempting SSH.
