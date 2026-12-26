@@ -40,6 +40,16 @@
       "ready_timeout_s": 900
     },
     {
+      "id": "strata-inkling",
+      "vmid": "102",
+      "unit_prefix": "strata",
+      "exe_roots": ["/opt/strata/Strata/components/inkling/"],
+      "model_source": "strata-preset",
+      "default_port": null,
+      "ready": {"path": "/health", "json_true": "loaded"},
+      "ready_timeout_s": 900
+    },
+    {
       "id": "strata-flashnext",
       "vmid": "102",
       "unit_prefix": "strata",

@@ -32,9 +32,9 @@
       "speed": {"date": "2026-09", "decode": [19.7, 23.5], "prefill": [728, 937], "conditions": "f16 KV, no MTP; decode at 1.4K-54K, prefill at 12K-54K"}
     },
     "strata-atomic.service": {
-      "file": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-Repair-00001-of-00002.gguf",
-      "size_bytes": 40297523478,
-      "speed": {"date": "2026-12-12", "decode": [118, 127], "prefill": [3672, 4317], "conditions": "4K-32K prompts"},
+      "file": "AtomicChat-Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-strata.gguf",
+      "size_bytes": 25300723005,
+      "speed": {"date": "2026-12-26", "decode": [86.0, 147.9], "prefill": [5109, 7909], "conditions": "Strata 0.2.44, 4K-32K prompts; low end is prose. Battery run on the older patched engine"},
       "battery": {
         "date": "2026-12-16", "loops": 5, "tool_leaks": 8,
         "sets": {"AIME": [8, 12], "GPQA": [9, 12], "MMLU-Pro": [10, 10], "BFCL": [13, 16], "HumanEval+": [9, 10], "MBPP+": [7, 10], "IFEval": [13, 16]}
@@ -55,13 +55,18 @@
       "speed": {"date": "2026-12-25", "decode": [22.8, 55.4], "prefill": [719, 1196], "conditions": "3.7K-92K prompts, slowest at 92K; most runs predate the 4096 prefill chunk"}
     },
     "strata-huihui.service": {
-      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-      "size_bytes": 37691730001,
-      "speed": {"date": "2026-12-16", "decode": [135, 135], "conditions": "median over the battery run"},
+      "file": "Huihui-Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-strata.gguf",
+      "size_bytes": 25878264614,
+      "speed": {"date": "2026-12-26", "decode": [96.3, 144.4], "prefill": [6379, 7503], "conditions": "Strata 0.2.44 once warm, 4K-32K prompts; low end is prose. Battery run on the older patched engine"},
       "battery": {
         "date": "2026-12-16", "loops": 0, "tool_leaks": 2,
         "sets": {"AIME": [10, 12], "GPQA": [11, 12], "MMLU-Pro": [9, 10], "BFCL": [13, 16], "HumanEval+": [9, 10], "MBPP+": [8, 10], "IFEval": [13, 16]}
       }
+    },
+    "strata-inkling.service": {
+      "file": "Inkling-2-Mini-UD-Q8_K_XL.gguf",
+      "size_bytes": 22867451616,
+      "speed": {"date": "2026-12-26", "decode": [50.8, 62.2], "prefill": [2667, 3347], "conditions": "no drafter, 5K-38K prompts"}
     },
     "strata-nemochonk-ultra.service": {
       "file": "NemoChonk-Nano-95B-A7B-Ultra.strata",
@@ -69,18 +74,13 @@
       "speed": {"date": "2026-12-25", "decode": [84.3, 103.7], "prefill": [1686, 2567], "conditions": "3.6K-93K prompts, drafter on"}
     },
     "strata-qwen4.service": {
-      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-      "size_bytes": 37691729994,
-      "speed": {"date": "2026-12-16", "decode": [110, 152], "prefill": [2500, 4359], "conditions": "decode up to 32K, prefill 8K-262K; includes the 2026-12-06 smoke run; measured while serving"},
+      "file": "Qwen4-35B-A3B-UD-Q4_K_XL-strata.gguf",
+      "size_bytes": 25878257280,
+      "speed": {"date": "2026-12-26", "decode": [96.3, 146.6], "prefill": [4690, 7930], "conditions": "Strata 0.2.44, 4K-32K prompts, prefill at 32K; low end is prose. Battery run on the older patched engine"},
       "battery": {
         "date": "2026-12-16", "loops": 0, "tool_leaks": 1,
         "sets": {"AIME": [9, 12], "GPQA": [12, 12], "MMLU-Pro": [8, 10], "BFCL": [14, 16], "HumanEval+": [9, 10], "MBPP+": [8, 10], "IFEval": [12, 16]}
       }
-    },
-    "strata-up-atomic.service": {
-      "file": "trunk40.gguf",
-      "size_bytes": 25300623608,
-      "speed": {"date": "2026-12-12", "decode": [97.5, 113], "prefill": [4663, 5469], "conditions": "4K-32K prompts, in-file drafter"}
     },
     "strata.service": {
       "file": "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf",
