@@ -210,6 +210,18 @@ def test_ssh_runner_config_defaults(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_ssh_client_is_configurable(monkeypatch):
+    """DP-560: Windows' ssh.exe hangs under derpr on some boxes, so the client can be named."""
+    proc = AsyncMock(returncode=0)
+    proc.communicate.return_value = (b"ok", b"")
+    spawn = AsyncMock(return_value=proc)
+    monkeypatch.setattr("src.proxmox.ssh.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(global_config, "PVE_SSH_BIN", "C:/Git/ssh.exe")
+    assert (await SSHRunner(host="1.2.3.4").run(["pct", "list"])).stdout == "ok"
+    assert spawn.await_args.args[0] == "C:/Git/ssh.exe"
+
+
+@pytest.mark.asyncio
 async def test_unset_node_address_refuses_before_ssh(monkeypatch):
     """DP-328: no address ships, so an unset one must fail clearly and start no ssh."""
     spawn = AsyncMock()

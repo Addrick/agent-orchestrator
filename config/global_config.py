@@ -777,6 +777,10 @@ VOICE_VAD_SILENCE_MS = int(os.environ.get("VOICE_VAD_SILENCE_MS", "700"))
 #   the pve side with a forced-command authorized_keys entry (fast-follow).
 # PVE_SSH_TIMEOUT — seconds before an SSH op is abandoned (ConnectTimeout + hard
 #   asyncio wait). Keeps a hung node from stalling the tool loop.
+# PVE_SSH_BIN — the ssh client to run, for both node targets; default is the one
+#   on PATH. Windows' own ssh.exe (9.5p2) can hang before it connects when derpr
+#   starts it, and every call then times out (DP-560). There, name Git's:
+#   C:/Program Files/Git/usr/bin/ssh.exe
 # PVE_MODEL_HOST_VMID — the inference container ids, comma-separated (DP-534).
 #   Only gpu_status uses it, to read the card through whichever one is running.
 #   Which container runs which engine, for list_models and set_active_model, is
@@ -801,6 +805,7 @@ PVE_SSH_HOST = os.environ.get("PVE_SSH_HOST", "")
 PVE_SSH_USER = os.environ.get("PVE_SSH_USER", "root")
 PVE_SSH_KEY = os.environ.get("PVE_SSH_KEY", "/run/secrets/pve_derpr")
 PVE_SSH_TIMEOUT = float(os.environ.get("PVE_SSH_TIMEOUT", "20"))
+PVE_SSH_BIN = os.environ.get("PVE_SSH_BIN") or "ssh"
 PVE_MODEL_HOST_VMID = os.environ.get("PVE_MODEL_HOST_VMID", "101,102,103")
 
 # The SECOND node target (DP-465): host `derpr`, where the sandbox boxes (codr-vm,

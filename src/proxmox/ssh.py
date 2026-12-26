@@ -124,7 +124,7 @@ class SSHRunner:
         if not self._host:
             raise SSHError("node address is not configured (set PVE_SSH_HOST, or PVE_NET_SSH_HOST for the sandbox host)")
         ssh_cmd = [
-            "ssh",
+            global_config.PVE_SSH_BIN,
             "-i", self._key,
             "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=accept-new",
@@ -139,7 +139,7 @@ class SSHRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-        except FileNotFoundError as e:  # no ssh binary in the container
+        except FileNotFoundError as e:  # no ssh binary in the container, or a wrong PVE_SSH_BIN
             raise SSHError(f"ssh binary not found: {e}") from e
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=self._timeout)
