@@ -86,7 +86,7 @@ _UNIT_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.service")
 _PATH_RE = re.compile(r"/[A-Za-z0-9._/-]+")
 _SPLIT_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$")
 #: Strata's --kv names as koboldcpp's --quantkv numbers, so rows compare.
-_KV = {"f16": 0, "bf16": 0, "int8": 1, "int4": 2}
+_KV = {"f16": 0, "bf16": 0, "fp16": 0, "int8": 1, "q8_0": 1, "int4": 2, "q4_0": 2, "q4_1": 2}
 
 
 class Refused(Exception):
@@ -308,11 +308,15 @@ def _runs(engine: Dict[str, Any], tokens: List[str], mounts: Dict[str, str]) -> 
     if source == "strata-preset":
         preset = strata_preset(mounts, tokens)
         args = [str(a) for a in preset.get("args") or []]
+        # The per-model engines (glimmer, nemochonk; DP-559) say --model / --ctx, and
+        # NemoChonk's drafter is a preset key that the server turns into a flag.
+        extra = (flag(args, "--pack"), flag(args, "--mtp"), flag(args, "--draft"),
+                 preset.get("nemochonk_dmtp5"))
         return {
-            "model": flag(args, "--native"),
-            "extra": [p for p in (flag(args, "--pack"), flag(args, "--mtp")) if p],
+            "model": flag(args, "--native") or flag(args, "--model"),
+            "extra": [str(p) for p in extra if p],
             "exe": str(preset.get("exe") or ""),
-            "contextsize": as_int(flag(args, "--max-context")),
+            "contextsize": as_int(flag(args, "--max-context") or flag(args, "--ctx")),
             "quantkv": _KV.get(flag(args, "--kv") or ""),
         }
     return {

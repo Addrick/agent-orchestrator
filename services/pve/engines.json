@@ -20,6 +20,26 @@
       "ready_timeout_s": 900
     },
     {
+      "id": "strata-glimmer",
+      "vmid": "102",
+      "unit_prefix": "strata",
+      "exe_roots": ["/opt/strata/v0244/glimmer/"],
+      "model_source": "strata-preset",
+      "default_port": null,
+      "ready": {"path": "/health", "json_true": "loaded"},
+      "ready_timeout_s": 900
+    },
+    {
+      "id": "strata-nemochonk",
+      "vmid": "102",
+      "unit_prefix": "strata",
+      "exe_roots": ["/opt/strata/v0244/nemochonk/"],
+      "model_source": "strata-preset",
+      "default_port": null,
+      "ready": {"path": "/health", "json_true": "loaded"},
+      "ready_timeout_s": 900
+    },
+    {
       "id": "strata-flashnext",
       "vmid": "102",
       "unit_prefix": "strata",
