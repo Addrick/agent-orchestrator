@@ -676,6 +676,21 @@ def test_a_request_body_is_left_byte_for_byte_when_nothing_changes(raw, model):
     assert ir.request_body(raw, model) is raw
 
 
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize("asked, sent", [("none", "low"), ("minimal", "low"), ("max", "xhigh")])
+def test_an_effort_glimmer_refuses_becomes_the_nearest_it_takes(asked, sent, background):
+    """DP-562: Hindsight sends "none"; Glimmer's template answered 400 and every retain job failed."""
+    raw = json.dumps({"model": "qwen", "reasoning_effort": asked}).encode()
+    assert json.loads(ir.request_body(raw, "glimmer", background))["reasoning_effort"] == sent
+    assert json.loads(ir.request_body(raw, "qwen4", background))["reasoning_effort"] == asked
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", None, 3])
+def test_an_effort_glimmer_takes_is_left_alone(effort):
+    raw = json.dumps({"model": "glimmer", "reasoning_effort": effort}).encode()
+    assert ir.request_body(raw, "glimmer") is raw
+
+
 def test_a_vllm_box_is_recognised_reads_its_load_and_takes_background_work_when_idle():
     """Paiton vLLM (DP-549): load from the same gauges as Radiance; cancels within 0.5 s (measured 2026-12-16)."""
     router = ir.Router([box("r9700")], MOVE, QUIET)

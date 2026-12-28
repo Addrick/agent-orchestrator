@@ -25,6 +25,11 @@ alias, but vLLM 404s any id but its own and the Paiton image refuses `--served-m
 `request_body` sets a generation request's `model` to the polled id of the box it goes to, per box on
 failover, and only when the body names a model. A body that needs no change is passed on byte for byte.
 
+**`reasoning_effort` for Glimmer (DP-562).** Glimmer cannot turn thinking off, and on vLLM its chat template 400s
+any effort but `low`, `medium`, `high` or `xhigh`. Hindsight sends `none`, so all its jobs failed. When the box
+serves a model with `glimmer` in its id, `request_body` sends `none` and `minimal` as `low`, and `max` as `xhigh`,
+the mapping Strata applies itself. Other models get the value the client sent.
+
 ## Why not nginx
 
 Strata runs one request at a time and keeps a conversation's cache on the box that served it.

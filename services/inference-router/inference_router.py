@@ -63,6 +63,11 @@ VLLM_LOAD = re.compile(rb"^vllm:num_requests_(running|waiting)\{[^}]*\} (\S+)\s*
 # (2026-12-04). Paiton vLLM r2.4 (owned_by "vllm"): within 0.5 s, direct and through this router, and it
 # accepts an unknown strata_checkpoint field (2026-12-16, DP-549).
 BACKGROUND_OWNERS = frozenset({"radiance", "vllm"})
+
+# Glimmer cannot turn thinking off, and its chat template 400s any effort but low/medium/high/xhigh (DP-562).
+# Strata maps the rest itself; vLLM passes them to the template, which failed every Hindsight job. Same
+# mapping as Strata's.
+GLIMMER_EFFORTS = {"none": "low", "minimal": "low", "max": "xhigh"}
 # Who a request is for, for the portal statusline (DP-499). A client names itself in this header
 # (derpr sends the persona, codr's opencode config sends "codr"); otherwise the background
 # listener's work is Hindsight's and anything else is shown as the caller's address.
@@ -410,7 +415,8 @@ def request_body(body: bytes, model: Optional[str], background: bool = False) ->
 
     Clients send a placeholder id (derpr and codr send "local"). A vLLM server 404s any id but its own,
     and the Paiton image refuses an alias (DP-549), so a request that names a model is renamed to the
-    box's polled id. A background request is marked as one Strata must not keep as a conversation.
+    box's polled id. A reasoning_effort Glimmer refuses becomes the nearest one it takes (DP-562).
+    A background request is marked as one Strata must not keep as a conversation.
     The body is re-encoded only when something changes.
     """
     try:
@@ -422,6 +428,10 @@ def request_body(body: bytes, model: Optional[str], background: bool = False) ->
     changed = False
     if model and "model" in payload and payload["model"] != model:
         payload["model"] = model
+        changed = True
+    effort = payload.get("reasoning_effort")
+    if model and "glimmer" in model.lower() and isinstance(effort, str) and effort in GLIMMER_EFFORTS:
+        payload["reasoning_effort"] = GLIMMER_EFFORTS[effort]
         changed = True
     if background:
         payload.update(BACKGROUND_FIELDS)
