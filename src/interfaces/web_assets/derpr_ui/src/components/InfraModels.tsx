@@ -1,17 +1,37 @@
+import { Fragment, useState } from 'react'
+import { readPref, writePref } from '../state/persist'
 import type { InfraModel, InfraModels as ModelsStatus, ModelBench } from '../types/contracts'
 import { gib } from './infraFormat'
 
 // DP-556: every model that can serve :5001 as one comparison table. Speeds and
 // battery scores are measured numbers from config/model_benchmarks.json, joined
 // server-side; a blank cell means nobody has measured it.
+// DP-563: rows are grouped by base model family with collapsible headers.
 
 const KV_NAMES = ['f16', 'q8', 'q4']
+const COLLAPSED_KEY = 'infra_collapsed_groups'
 
 type Range = [number, number]
 
 function rangeText([low, high]: Range): string {
   const [a, b] = [Math.round(low).toLocaleString(), Math.round(high).toLocaleString()]
   return a === b ? a : `${a}–${b}`
+}
+
+/** Base model family for grouping, derived from filename + unit name.
+ *  Specific families come before broader ones (Flash-Next before Qwen 3.8). */
+function modelBase(m: InfraModel): string {
+  const s = `${m.file ?? ''} ${m.name}`
+  if (/flash[-_ ]?next/i.test(s)) return 'Flash-Next'
+  if (/qwen[-_ ]?4/i.test(s)) return 'Qwen 4'
+  if (/qwen[-_ ]?3\.?8/i.test(s)) return 'Qwen 3.8'
+  if (/qwen[-_ ]?3\.?6/i.test(s)) return 'Qwen 3.6'
+  if (/qwen[-_ ]?3\.?5/i.test(s)) return 'Qwen 3.5'
+  if (/glimmer/i.test(s)) return 'Glimmer'
+  if (/nemochonk/i.test(s)) return 'NemoChonk'
+  if (/inkling/i.test(s)) return 'Inkling'
+  if (/fable|gemma[-_ ]?4/i.test(s)) return 'Gemma 4'
+  return 'Other'
 }
 
 /** `max` is the fastest row, so bars compare down the column. */
@@ -57,6 +77,41 @@ function byUse(a: InfraModel, b: InfraModel): number {
   return ra === rb ? a.name.localeCompare(b.name) : rb - ra
 }
 
+interface ModelGroup {
+  base: string
+  rows: InfraModel[]
+  hasActive: boolean
+  bestDecode: number
+}
+
+function groupModels(rows: InfraModel[]): ModelGroup[] {
+  const byBase = new Map<string, InfraModel[]>()
+  for (const m of rows) {
+    const base = modelBase(m)
+    const list = byBase.get(base)
+    if (list) list.push(m)
+    else byBase.set(base, [m])
+  }
+  const groups: ModelGroup[] = []
+  for (const [base, list] of byBase) {
+    list.sort(byUse)
+    const hasActive = list.some((m) => m.state === 'active')
+    const bestDecode = Math.max(0, ...list.map((m) => m.bench?.speed?.decode?.[1] ?? 0))
+    groups.push({ base, rows: list, hasActive, bestDecode })
+  }
+  groups.sort((a, b) => {
+    if (a.hasActive !== b.hasActive) return a.hasActive ? -1 : 1
+    return a.bestDecode === b.bestDecode ? a.base.localeCompare(b.base) : b.bestDecode - a.bestDecode
+  })
+  return groups
+}
+
+function loadCollapsed(): string[] {
+  return readPref<string[]>(COLLAPSED_KEY, [], (raw) =>
+    Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [],
+  )
+}
+
 export function InfraModels({
   models,
   canAct,
@@ -66,7 +121,17 @@ export function InfraModels({
   canAct: boolean
   onActivate: (m: InfraModel) => void
 }) {
-  const rows = [...models.models].sort(byUse)
+  const [collapsed, setCollapsed] = useState<string[]>(loadCollapsed)
+  const toggleGroup = (base: string) => {
+    setCollapsed((prev) => {
+      const next = prev.includes(base) ? prev.filter((b) => b !== base) : [...prev, base]
+      writePref(COLLAPSED_KEY, next)
+      return next
+    })
+  }
+
+  const rows = models.models
+  const groups = groupModels(rows)
   const fastest = (key: 'decode' | 'prefill') =>
     Math.max(1, ...rows.map((m) => m.bench?.speed?.[key]?.[1] ?? 0))
   const maxDecode = fastest('decode')
@@ -97,53 +162,88 @@ export function InfraModels({
               </tr>
             </thead>
             <tbody>
-              {rows.map((m) => {
-                const active = m.state === 'active'
-                const speed = m.bench?.speed
-                const ctxKv = [
-                  m.contextsize ? `${Math.round(m.contextsize / 1024)}k` : '',
-                  m.quantkv !== undefined ? (KV_NAMES[m.quantkv] ?? `kv ${m.quantkv}`) : '',
-                ].filter(Boolean)
+              {groups.map((g) => {
+                const isCollapsed = collapsed.includes(g.base)
                 return (
-                  <tr key={m.unit} className={active ? 'on' : undefined}>
-                    <td className="model" title={`${m.unit}${m.file ? `\n${m.file}` : ''}`}>
-                      <div>
-                        <span className={'infra-dot' + (active ? ' on' : '')} />
-                        {m.name}
-                        {m.tier === 'cold' && (
-                          <span
-                            className="pill"
-                            title="cold archive tier: activating promotes it to the hot tier first, which takes minutes"
-                          >
-                            cold
+                  <Fragment key={g.base}>
+                    <tr className="infra-group">
+                      <td colSpan={8}>
+                        <button
+                          type="button"
+                          className="infra-group-btn"
+                          aria-expanded={!isCollapsed}
+                          onClick={() => toggleGroup(g.base)}
+                        >
+                          <span className="infra-group-caret" aria-hidden="true">
+                            {isCollapsed ? '▸' : '▾'}
                           </span>
-                        )}
-                        {m.pinned && <span className="pill">pinned</span>}
-                      </div>
-                      {m.file && <div className="file">{m.file}</div>}
-                    </td>
-                    <td>
-                      {m.engine || '—'}
-                      {m.host_vmid && <span className="none"> CT{m.host_vmid}</span>}
-                    </td>
-                    <td>{m.size_bytes ? gib(m.size_bytes) : '—'}</td>
-                    <td>{ctxKv.join(' · ') || '—'}</td>
-                    <SpeedCell range={speed?.decode} max={maxDecode} speed={speed} />
-                    <SpeedCell range={speed?.prefill} max={maxPrefill} speed={speed} />
-                    <BatteryCell battery={m.bench?.battery} />
-                    <td style={{ textAlign: 'right' }}>
-                      {active ? (
-                        <span style={{ color: 'var(--ok)' }}>active</span>
-                      ) : (
-                        <>
-                          {m.state !== 'inactive' && <span className="pill bindwarn">{m.state}</span>}{' '}
-                          <button className="btn" disabled={!canAct} onClick={() => onActivate(m)}>
-                            activate
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
+                          <span>{g.base}</span>
+                          <span className="infra-group-count">{g.rows.length}</span>
+                          {g.hasActive && (
+                            <span className="infra-group-active">
+                              <span className="infra-dot on" />
+                              active
+                            </span>
+                          )}
+                          <span className="infra-group-meta">
+                            {isCollapsed && g.bestDecode > 0
+                              ? `up to ${Math.round(g.bestDecode).toLocaleString()} tok/s`
+                              : ''}
+                          </span>
+                        </button>
+                      </td>
+                    </tr>
+                    {!isCollapsed &&
+                      g.rows.map((m) => {
+                        const active = m.state === 'active'
+                        const speed = m.bench?.speed
+                        const ctxKv = [
+                          m.contextsize ? `${Math.round(m.contextsize / 1024)}k` : '',
+                          m.quantkv !== undefined ? (KV_NAMES[m.quantkv] ?? `kv ${m.quantkv}`) : '',
+                        ].filter(Boolean)
+                        return (
+                          <tr key={m.unit} className={active ? 'on' : undefined}>
+                            <td className="model" title={`${m.unit}${m.file ? `\n${m.file}` : ''}`}>
+                              <div>
+                                <span className={'infra-dot' + (active ? ' on' : '')} />
+                                {m.name}
+                                {m.tier === 'cold' && (
+                                  <span
+                                    className="pill"
+                                    title="cold archive tier: activating promotes it to the hot tier first, which takes minutes"
+                                  >
+                                    cold
+                                  </span>
+                                )}
+                                {m.pinned && <span className="pill">pinned</span>}
+                              </div>
+                              {m.file && <div className="file">{m.file}</div>}
+                            </td>
+                            <td>
+                              {m.engine || '—'}
+                              {m.host_vmid && <span className="none"> CT{m.host_vmid}</span>}
+                            </td>
+                            <td>{m.size_bytes ? gib(m.size_bytes) : '—'}</td>
+                            <td>{ctxKv.join(' · ') || '—'}</td>
+                            <SpeedCell range={speed?.decode} max={maxDecode} speed={speed} />
+                            <SpeedCell range={speed?.prefill} max={maxPrefill} speed={speed} />
+                            <BatteryCell battery={m.bench?.battery} />
+                            <td style={{ textAlign: 'right' }}>
+                              {active ? (
+                                <span style={{ color: 'var(--ok)' }}>active</span>
+                              ) : (
+                                <>
+                                  {m.state !== 'inactive' && <span className="pill bindwarn">{m.state}</span>}{' '}
+                                  <button className="btn" disabled={!canAct} onClick={() => onActivate(m)}>
+                                    activate
+                                  </button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                  </Fragment>
                 )
               })}
             </tbody>
