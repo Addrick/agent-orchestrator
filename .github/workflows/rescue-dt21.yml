@@ -1,4 +1,5 @@
-# Temporary: put CT100 on the tailnet as a route to dt21 (10.0.0.69) only.
+# Temporary: put CT100 on the tailnet as a route to itself (10.0.0.70),
+# the router (10.0.0.1) and dt21 (10.0.0.69).
 # Runs when the branch ops/rescue-dt21 is pushed. Never merge to master.
 # Needs repo secret TS_AUTHKEY (one-off, NOT ephemeral).
 name: Rescue dt21
@@ -24,7 +25,12 @@ jobs:
               echo "dt21:$port no answer"
             fi
           done
-          [ "$up" = 1 ] || { echo "::error::dt21 answers on neither port; it is probably off"; exit 1; }
+          [ "$up" = 1 ] || echo "::warning::dt21 answers on neither port; it is probably off"
+          if ip route show default | grep -q 'via 10\.0\.0\.1 '; then
+            echo "gateway matches 10.0.0.1"
+          else
+            echo "::warning::default gateway is not 10.0.0.1"
+          fi
 
       - name: Start a Tailscale subnet router
         env:
@@ -41,7 +47,7 @@ jobs:
             -e TS_STATE_DIR=/var/lib/tailscale \
             -e TS_USERSPACE=true \
             -e TS_HOSTNAME=ct100-rescue \
-            -e TS_ROUTES=10.0.0.69/32 \
+            -e TS_ROUTES=10.0.0.69/32,10.0.0.70/32,10.0.0.1/32 \
             tailscale/tailscale:stable >/dev/null
 
       - name: Wait for it to join
@@ -51,7 +57,7 @@ jobs:
           for _ in $(seq 30); do
             if docker exec ts-rescue tailscale status --json 2>/dev/null \
                 | grep -q '"BackendState": *"Running"'; then
-              echo "joined; approve 10.0.0.69/32 in the admin console"; exit 0
+              echo "joined; approve the routes in the admin console"; exit 0
             fi
             sleep 2
           done
