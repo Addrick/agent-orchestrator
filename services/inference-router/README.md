@@ -115,6 +115,22 @@ answer. No proxy in this chain acts on an engine's status any more: `r9700-proxy
 The `Host` header passes through untouched, so every Strata needs the callers' hosts in
 `allowed_hosts` (it answers 403 otherwise): `CT100_IP`, `host.docker.internal`.
 
+## Sampling profiles (DP-543)
+
+Copy `sampling_profiles.json` alongside the router script. Keys are the exact ids from
+`/v1/models`. Each entry has `thinking` and/or `non_thinking` dictionaries, as in the
+Qwen4 example. Keep the Strata sampling preset for direct clients. Both router listeners
+honor explicit values and use `non_thinking` for `reasoning_effort` set to `none` or `off`
+or `chat_template_kwargs.enable_thinking` set to false. A missing variant adds nothing.
+
+On successful koboldcpp install callbacks, derpr imports numeric sampler fields from
+`generation_config.json` into `data/sampling_profiles/<name>.json` under `thinking`.
+Add `non_thinking` from the card by hand. Repeated callbacks preserve the file. A matching
+entry in the main file takes precedence over the whole generated profile. The router
+maps `repetition_penalty` to `rep_pen` for koboldcpp. Both explicit spellings win.
+Before creating the router, create the directory as the application user with
+`docker exec chatbot_production mkdir -p /data/sampling_profiles`.
+
 ## Deploy (by hand; CI does not cover it)
 
 Survives derpr deploys on purpose: it is not in the compose file, like the nginx proxies before it.
@@ -128,6 +144,8 @@ docker run -d --name r9700-proxy --restart unless-stopped -p 127.0.0.1:5006:5001
 docker run -d --name inference-router --restart unless-stopped --network host \
   -e ROUTER_BACKGROUND_PORT=5007 \
   -v /opt/configs/derpr/inference_router.py:/app/inference_router.py:ro \
+  -v /opt/configs/derpr/sampling_profiles.json:/app/sampling_profiles.json:ro \
+  -v /opt/configs/derpr/data/sampling_profiles:/app/sampling_profiles:ro \
   python:3.13-alpine python -u /app/inference_router.py
 ```
 

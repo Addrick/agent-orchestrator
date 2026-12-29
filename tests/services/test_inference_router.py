@@ -46,6 +46,47 @@ def choose(boxes, c):
     return ir.choose(boxes, c, NOW, MOVE, QUIET)
 
 
+@pytest.mark.parametrize("options", [
+    {"reasoning_effort": "none"}, {"reasoning_effort": "off"},
+    {"chat_template_kwargs": {"enable_thinking": False}},
+])
+def test_sampling_uses_served_model_and_preserves_explicit_values(options):
+    model = "qwen4-35b-a3b-uncensored"
+    raw = json.dumps({"model": "local", "temperature": 0, "top_k": None, **options}).encode()
+    result = json.loads(ir.request_body(raw, model, background=True))
+    assert result["model"] == model
+    assert result["temperature"] == 0 and result["top_k"] is None
+    assert result["top_p"] == 0.8 and result["presence_penalty"] == 1.5
+    assert json.loads(ir.request_body(b"{}", model))["top_p"] == 0.95
+
+
+@pytest.mark.asyncio
+async def test_completed_install_supplies_only_sampler_fields(tmp_path, monkeypatch, caplog):
+    from unittest.mock import AsyncMock
+    from config import global_config
+    from src.huggingface.client import HFClient
+    from src.huggingface.handler import HuggingFaceToolHandler
+
+    monkeypatch.setattr(global_config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(ir, "PROFILE_DIR", tmp_path)
+    model = "koboldcpp/newmodel"
+    with caplog.at_level("INFO", logger="inference_router"):
+        for _ in range(2):
+            assert ir.request_body(b"{ }", model) == b"{ }"
+        assert caplog.text.count("No sampling profile for koboldcpp/newmodel") == 1
+    client = HFClient(base_url="https://example.test")
+    fetch = AsyncMock(return_value={"top_k": 20, "repetition_penalty": 1.1, "max_tokens": 5})
+    monkeypatch.setattr(client, "_get_json", fetch)
+    handler = HuggingFaceToolHandler(client)
+    for _ in range(2):
+        await handler.import_sampling_profile({"name": "newmodel", "repo": "owner/model"})
+    fetch.assert_awaited_once_with("https://example.test/owner/model/resolve/main/generation_config.json")
+    assert json.loads(ir.request_body(b"{}", model)) == {"top_k": 20, "rep_pen": 1.1}
+    assert json.loads(ir.request_body(b'{"rep_pen":1}', model))["rep_pen"] == 1
+    off = b'{"reasoning_effort":"off"}'
+    assert ir.request_body(off, model) == off
+
+
 def test_prefix_chain_is_shared_only_up_to_the_first_different_message():
     first, second = chain("a", "b", "c"), chain("a", "b", "other")
     assert first[1] == second[1]

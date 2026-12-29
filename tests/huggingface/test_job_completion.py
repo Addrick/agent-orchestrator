@@ -81,7 +81,7 @@ class _FakeChat:
 
 def _bridge(status=None, replies=(("all done",),), raises=None):
     """A bridge with all three collaborators faked."""
-    handler = SimpleNamespace(job_status=AsyncMock(
+    handler = SimpleNamespace(import_sampling_profile=AsyncMock(), job_status=AsyncMock(
         return_value=status if status is not None else {
             "status": "ok", "job": _job(),
             "note": "KV cache for this model: 1024 bytes per token",
@@ -105,6 +105,7 @@ async def test_finished_install_resumes_the_turn_and_announces():
     assert res == {"status": "ok", "resumed": True, "announced": True,
                    "job_id": "newmodel-abc123", "state": "done"}
     handler.job_status.assert_awaited_once_with("newmodel-abc123")
+    handler.import_sampling_profile.assert_awaited_once_with(_job())
     assert len(chat.calls) == 1
     call = chat.calls[0]
     assert call["token"] == "newmodel-abc123"
@@ -264,7 +265,7 @@ async def test_no_alert_channel_still_resolves_the_deferral(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_notification_router_does_not_crash():
-    handler = SimpleNamespace(job_status=AsyncMock(
+    handler = SimpleNamespace(import_sampling_profile=AsyncMock(), job_status=AsyncMock(
         return_value={"status": "ok", "job": _job()}))
     bridge = JobCompletionBridge(handler, _FakeChat(), None)
 

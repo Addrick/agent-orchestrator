@@ -27,6 +27,7 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable, Literal, Optional, Sequence, Union
 from urllib.parse import urlsplit
 
@@ -410,6 +411,52 @@ def with_host(head_lines: Sequence[bytes], host: str) -> list[bytes]:
     return lines[:1] + [b"Host: " + host.encode()] + lines[1:]
 
 
+PROFILE_DIR = Path(__file__).parent
+_missing_profiles: set[str] = set()
+SAMPLERS = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty")
+
+
+def _profile_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("Cannot read %s: %s", path, exc)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _fill_sampling(payload: dict[str, Any], model: str) -> bool:
+    """Use the selected box's id. A model swap or a fresh install needs no restart."""
+    profile = _profile_json(PROFILE_DIR / "sampling_profiles.json").get(model)
+    installed = re.fullmatch(r"koboldcpp/([a-z0-9-]+)", model)
+    if profile is None and installed:
+        profile = _profile_json(PROFILE_DIR / "sampling_profiles" / f"{installed[1]}.json")
+    if not isinstance(profile, dict) or not profile:
+        if model not in _missing_profiles:
+            log.info("No sampling profile for %s", model)
+            _missing_profiles.add(model)
+        return False
+
+    template = payload.get("chat_template_kwargs")
+    disabled = payload.get("reasoning_effort") in ("none", "off") or (
+        isinstance(template, dict) and template.get("enable_thinking") is False
+    )
+    defaults = profile.get("non_thinking" if disabled else "thinking")
+    if not isinstance(defaults, dict):
+        return False
+    before = len(payload)
+    for key in SAMPLERS:
+        if key not in defaults or key in payload:
+            continue
+        if key == "repetition_penalty" and model.startswith("koboldcpp/"):
+            payload.setdefault("rep_pen", defaults[key])
+        else:
+            payload[key] = defaults[key]
+    return len(payload) != before
+
+
 def request_body(body: bytes, model: Optional[str], background: bool = False) -> bytes:
     """The body as this box must get it: named for the model it serves, and marked if background work.
 
@@ -425,7 +472,7 @@ def request_body(body: bytes, model: Optional[str], background: bool = False) ->
         return body  # the server's 400 says more than ours would
     if not isinstance(payload, dict):
         return body
-    changed = False
+    changed = _fill_sampling(payload, model) if model else False
     if model and "model" in payload and payload["model"] != model:
         payload["model"] = model
         changed = True

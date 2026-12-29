@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import uuid
 from typing import Any, Dict, Optional, TYPE_CHECKING
@@ -53,6 +54,7 @@ from typing import Any, Dict, Optional, TYPE_CHECKING
 from config import global_config
 from src.huggingface.client import HFClient, HFError, validate_file_path, validate_repo_id
 from src.proxmox.ssh import SSHRunner, run_node_command
+from src.utils.atomic_json import write_json_atomic
 
 if TYPE_CHECKING:
     from src.tools.tool_manager import ToolManager
@@ -340,6 +342,24 @@ class HuggingFaceToolHandler:
             "truncated": bool(truncated or elided),
             "note": " ".join(notes),
         }
+
+    async def import_sampling_profile(self, job: Dict[str, Any]) -> None:
+        """Import the optional HF defaults for a verified koboldcpp install (DP-543)."""
+        try:
+            name = _validate_name(job.get("name", ""))
+            path = global_config.DATA_DIR / "sampling_profiles" / f"{name}.json"
+            if path.exists():  # repeated completion ping or hand-edited card settings
+                return
+            config = await self._hf.generation_config(job.get("repo", ""))
+            keys = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty")
+            defaults = {
+                key: value for key, value in config.items()
+                if key in keys and type(value) in (int, float) and math.isfinite(value)
+            }
+            if defaults and not path.exists():
+                write_json_atomic(path, {"thinking": defaults})
+        except (HFError, OSError, OverflowError) as exc:
+            logger.info("Skipping optional sampling profile for %s: %s", job.get("name"), exc)
 
     async def job_status(self, job_id: str) -> Dict[str, Any]:
         """One job's verified state — the `install_status` tool, and the read

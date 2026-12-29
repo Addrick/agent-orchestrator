@@ -110,6 +110,9 @@ class JobCompletionBridge:
             return {"status": "ignored", "reason": "job not terminal",
                     "job_id": value, "state": state}
 
+        if state == "done" and job.get("kind", "install") == "install":
+            await self._handler.import_sampling_profile(job)
+
         # The claim, the idempotency and the conversation all come off the row.
         # A retried ping (the node sends a second ~6s later) finds the park
         # already taken and yields nothing, which is why there is no seen-set.
