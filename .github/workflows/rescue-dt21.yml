@@ -1,0 +1,58 @@
+# Temporary: put CT100 on the tailnet as a route to dt21 (10.0.0.69) only.
+# Runs when the branch ops/rescue-dt21 is pushed. Never merge to master.
+# Needs repo secret TS_AUTHKEY (one-off, NOT ephemeral).
+name: Rescue dt21
+
+on:
+  push:
+    branches: [ops/rescue-dt21]
+
+permissions: {}
+
+jobs:
+  rescue:
+    runs-on: [self-hosted, Linux, derpr]
+    timeout-minutes: 5
+    steps:
+      - name: Is dt21 up?
+        run: |
+          up=0
+          for port in 22 445; do
+            if timeout 4 bash -c "</dev/tcp/10.0.0.69/$port" 2>/dev/null; then
+              echo "dt21:$port open"; up=1
+            else
+              echo "dt21:$port no answer"
+            fi
+          done
+          [ "$up" = 1 ] || { echo "::error::dt21 answers on neither port; it is probably off"; exit 1; }
+
+      - name: Start a Tailscale subnet router
+        env:
+          # Passed by name below, so the value never reaches argv or the log.
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          [ -n "$TS_AUTHKEY" ] || { echo "::error::TS_AUTHKEY secret is not set"; exit 1; }
+          docker rm -f ts-rescue >/dev/null 2>&1 || true
+          docker run -d --name ts-rescue --restart unless-stopped \
+            --memory 256m \
+            -v ts-rescue-state:/var/lib/tailscale \
+            -e TS_AUTHKEY \
+            -e TS_AUTH_ONCE=true \
+            -e TS_STATE_DIR=/var/lib/tailscale \
+            -e TS_USERSPACE=true \
+            -e TS_HOSTNAME=ct100-rescue \
+            -e TS_ROUTES=10.0.0.69/32 \
+            tailscale/tailscale:stable >/dev/null
+
+      - name: Wait for it to join
+        # State only: this repo is public, so no container logs or status dump
+        # (they can hold login URLs and tailnet names).
+        run: |
+          for _ in $(seq 30); do
+            if docker exec ts-rescue tailscale status --json 2>/dev/null \
+                | grep -q '"BackendState": *"Running"'; then
+              echo "joined; approve 10.0.0.69/32 in the admin console"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::did not join (bad or used auth key?)"; exit 1
