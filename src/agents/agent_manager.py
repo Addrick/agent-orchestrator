@@ -318,6 +318,32 @@ class AgentManager:
             await self.stop_agent(name)
         return await self.start_agent(name, config_overrides)
 
+    async def pause_agent(self, name: str) -> str:
+        """Pause a running agent's work (DP-519).
+
+        Raises:
+            ValueError: If the agent is not running or does not support pause.
+        """
+        if name not in self._running or self._running[name].task.done():
+            raise ValueError(f"Agent '{name}' is not running.")
+        try:
+            return await self._running[name].instance.pause()
+        except NotImplementedError as e:
+            raise ValueError(str(e)) from e
+
+    async def resume_agent(self, name: str) -> str:
+        """Resume a running agent's paused work (DP-519).
+
+        Raises:
+            ValueError: If the agent is not running or does not support resume.
+        """
+        if name not in self._running or self._running[name].task.done():
+            raise ValueError(f"Agent '{name}' is not running.")
+        try:
+            return await self._running[name].instance.resume()
+        except NotImplementedError as e:
+            raise ValueError(str(e)) from e
+
     def get_status(self, name: Optional[str] = None) -> Dict[str, Any]:
         """Get status for one or all agents.
 
@@ -359,6 +385,9 @@ class AgentManager:
             status["error_count"] = instance.error_count
             status["consecutive_errors"] = instance.consecutive_errors
             status["last_error"] = instance.last_error
+            extra = instance.status_extra()
+            if extra:
+                status.update(extra)
 
             if task_done and ra.task.exception():
                 status["crash_error"] = str(ra.task.exception())

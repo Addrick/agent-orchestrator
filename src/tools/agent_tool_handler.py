@@ -2,7 +2,9 @@
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, FrozenSet, List, Optional, TYPE_CHECKING
+
+from src.tools.turn_context import get_turn_context
 
 if TYPE_CHECKING:
     from src.agents.agent_manager import AgentManager
@@ -10,6 +12,38 @@ if TYPE_CHECKING:
     from src.tools.tool_manager import ToolManager
 
 logger = logging.getLogger(__name__)
+
+# DP-519: personas restricted to managing a specific subset of agents.
+PERSONA_MANAGED_AGENTS: Dict[str, FrozenSet[str]] = {
+    "stagr": frozenset({"codr"}),
+}
+
+
+def _manage_agent_refusal(agent_name: str, action: str) -> Optional[str]:
+    """Why a `manage_agent` call is refused in the current turn, or None.
+
+    Enforces two invariants in the tool layer (DP-519):
+    1. Persona scope: a persona listed in `PERSONA_MANAGED_AGENTS` (stagr) may
+       manage only its allowed agent(s) (`codr`).
+    2. Explicit resume: `resume` is refused during any automated wake or
+       continuation turn (`TurnContext.is_continuation`), even if the persona's
+       tool policy sets `manage_agent` to `allow`.
+    """
+    ctx = get_turn_context()
+    if ctx is None:
+        return None
+    allowed = PERSONA_MANAGED_AGENTS.get(ctx.persona_name)
+    if allowed is not None and agent_name not in allowed:
+        return (
+            f"Persona '{ctx.persona_name}' may only manage agent(s): "
+            f"{', '.join(sorted(allowed))} (not '{agent_name}')."
+        )
+    if action == "resume" and ctx.is_continuation:
+        return (
+            f"Cannot resume agent '{agent_name}' during an automated wake or "
+            "continuation turn; resume requires an explicit request from the operator."
+        )
+    return None
 
 
 class AgentToolHandler:
@@ -35,7 +69,7 @@ class AgentToolHandler:
         manager.register("get_agent_status", self._get_agent_status)
         manager.register("get_agent_history", self._get_agent_history)
         manager.register("lookup_agent_history", self._lookup_agent_history)
-        manager.register("manage_agent", self._manage_agent)
+        manager.register("manage_agent", self._manage_agent, settler=self._manage_agent_settled)
 
     async def _get_agent_status(
         self, agent_name: Optional[str] = None,
@@ -150,11 +184,23 @@ class AgentToolHandler:
             "contexts": [{"type": t, "value": v} for t, v in contexts],
         }
 
+    async def _manage_agent_settled(
+        self, agent_name: str = "", action: str = "", **_: Any,
+    ) -> Optional[Dict[str, str]]:
+        """Refuse out-of-scope targets and continuation-turn resumes before
+        they park for approval (DP-514, DP-519)."""
+        reason = _manage_agent_refusal(agent_name, action)
+        return {"error": reason} if reason is not None else None
+
     async def _manage_agent(
         self, agent_name: str, action: str,
     ) -> Dict[str, str]:
-        """Start, stop, or restart an agent."""
+        """Start, stop, restart, pause, or resume an agent."""
         logger.info(f"Executing tool: manage_agent action={action} for agent={agent_name}")
+
+        reason = _manage_agent_refusal(agent_name, action)
+        if reason is not None:
+            raise ValueError(reason)
 
         if action == "start":
             message = await self._agent_manager.start_agent(agent_name)
@@ -162,7 +208,13 @@ class AgentToolHandler:
             message = await self._agent_manager.stop_agent(agent_name)
         elif action == "restart":
             message = await self._agent_manager.restart_agent(agent_name)
+        elif action == "pause":
+            message = await self._agent_manager.pause_agent(agent_name)
+        elif action == "resume":
+            message = await self._agent_manager.resume_agent(agent_name)
         else:
-            raise ValueError(f"Unknown action '{action}'. Must be start, stop, or restart.")
+            raise ValueError(
+                f"Unknown action '{action}'. Must be start, stop, restart, pause, or resume."
+            )
 
         return {"status": "success", "message": message}

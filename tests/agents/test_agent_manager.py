@@ -384,3 +384,58 @@ def test_codr_agent_registered_at_startup():
         _register_agents(manager, zammad_client=zammad)
         registered = {c.args[0]: c.args[1] for c in manager.register.call_args_list}
         assert registered.get("codr") is CodrAgent
+
+
+# --- pause / resume (DP-519) ----------------------------------------------------
+
+
+class _PausableAgent(_NoopAgent):
+    agent_name = "pausable"
+
+    def __init__(self, chat_system):
+        super().__init__(chat_system)
+        self.paused = False
+
+    async def pause(self) -> str:
+        self.paused = True
+        return "Paused pausable."
+
+    async def resume(self) -> str:
+        self.paused = False
+        return "Resumed pausable."
+
+    def status_extra(self):
+        return {"paused_ticket": "CD-001"} if self.paused else {}
+
+
+@pytest.mark.asyncio
+async def test_pause_and_resume_refuse_unsupported_or_stopped_agent():
+    mgr = _make_manager()
+    with pytest.raises(ValueError, match="not running"):
+        await mgr.pause_agent("noop")
+    with pytest.raises(ValueError, match="not running"):
+        await mgr.resume_agent("noop")
+
+    await mgr.start_agent("noop")
+    try:
+        with pytest.raises(ValueError, match="does not support pause"):
+            await mgr.pause_agent("noop")
+        with pytest.raises(ValueError, match="does not support resume"):
+            await mgr.resume_agent("noop")
+    finally:
+        await mgr.stop_agent("noop")
+
+
+@pytest.mark.asyncio
+async def test_pause_and_resume_delegate_and_surface_status_extra():
+    mgr = _make_manager()
+    mgr.register("pausable", _PausableAgent)
+    await mgr.start_agent("pausable")
+    try:
+        assert "paused_ticket" not in mgr.get_status("pausable")["agents"]["pausable"]
+        assert await mgr.pause_agent("pausable") == "Paused pausable."
+        assert mgr.get_status("pausable")["agents"]["pausable"]["paused_ticket"] == "CD-001"
+        assert await mgr.resume_agent("pausable") == "Resumed pausable."
+        assert "paused_ticket" not in mgr.get_status("pausable")["agents"]["pausable"]
+    finally:
+        await mgr.stop_agent("pausable")

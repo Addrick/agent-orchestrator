@@ -63,7 +63,7 @@ from src.stagr.codr_ticket import (
 )
 from src.agents.codr_transcript import TranscriptMirror
 from src.engine.providers.opencode import (
-    AUTO_FIELD, OpencodeClient, auth_headers, current_turn_start,
+    AUTO_FIELD, OpencodeClient, auth_headers, current_turn_start, descendant_sessions,
     ensure_opencode_supported, is_compaction, message_meta, open_auto, open_task_turn, opencode_model, part_meta, persona_sessions,
     session_title, ticket_channel, ticket_session_title, turn_end, turn_finished, workspace_directory, workspace_lock,
 )
@@ -895,6 +895,12 @@ class CodrAgent(Agent):
         # monotonic time of the next try). In memory: a restart tries at once.
         self._resume_backoff: Dict[str, Tuple[int, float]] = {}
         self._resume_since: Dict[str, float] = {}   # token -> monotonic time of its first failed try
+        # DP-519: last observed manually paused ticket (for status display only;
+        # durable state lives in `derpr_auto.pause` on the opencode server).
+        self._paused_ticket: Optional[str] = None
+
+    def status_extra(self) -> Dict[str, Any]:
+        return {"paused_ticket": self._paused_ticket} if self._paused_ticket else {}
 
     # -- plumbing
 
@@ -967,6 +973,7 @@ class CodrAgent(Agent):
             if found is not None:
                 await self._tend(client, *found, state=status.get(found[0]) or {})
                 return
+            self._paused_ticket = None
 
             if self._dispose_pending and not busy:
                 await self._dispose(client)
@@ -989,6 +996,14 @@ class CodrAgent(Agent):
         """The open task turn: finish it when it has ended, else watch it.
         `state` is the session's `/session/status` entry."""
         auto = open_auto(msgs[start]) or {}
+        # DP-519: manually paused turn stays open and untouched until `resume()`
+        # is called explicitly — no check, no `_record`, no guards, queue held.
+        if auto.get("pause"):
+            self._paused_ticket = str(auto.get("task") or ticket or "") or None
+            if ticket is not None:
+                await self._mirror(client, sid, ticket, msgs)
+            return
+        self._paused_ticket = None
         # A later turn (a chat message sent between ticks) means this one ended.
         end = turn_end(msgs, start)
         # DP-518: a compaction that errored with the session idle ended the turn too.
@@ -1507,9 +1522,18 @@ class CodrAgent(Agent):
 
     async def _stop(self, client: OpencodeClient, sid: str, msgs: List[Dict[str, Any]], start: int,
                     auto: Dict[str, Any], reason: str, nudgeable: bool) -> None:
-        await client.abort(sid)
-        await self._wait_idle(client, sid)
-        start_part = self._auto_part(msgs[start])
+        # Re-read under `workspace_lock` so a concurrent pause() cannot be
+        # overwritten or turned into a nudge/stuck outcome.
+        fresh = await client.turn_messages(sid)
+        fresh_start = open_task_turn(fresh)
+        if fresh_start is None:
+            return
+        fresh_auto = open_auto(fresh[fresh_start]) or {}
+        if fresh_auto.get("pause"):
+            return
+        await self._abort_tree(client, sid)
+        start_part = self._auto_part(fresh[fresh_start])
+        auto = fresh_auto
         task = next((t for t in self._tasks() if t.id == auto.get("task")), None)
         persona = self.chat_system.personas.get(self.persona_name)
         if nudgeable and int(auto.get("nudges", 0)) == 0 and task and persona:
@@ -1586,20 +1610,183 @@ class CodrAgent(Agent):
                 await self._give_up_outage(client, start_part, auto, outage, task, limit)
             return
         async with lock:
+            # Re-read under the lock so a concurrent pause() is never undone.
+            fresh = await client.turn_messages(sid)
+            fresh_start = open_task_turn(fresh)
+            if fresh_start is None:
+                return
+            fresh_auto = open_auto(fresh[fresh_start]) or {}
+            if fresh_auto.get("pause"):
+                return
             # A chat message Adam sent meanwhile runs a turn of its own (chat
             # takes this lock only to start one): carry on once it is done, so
             # the prompt is a turn of its own and not delivered into his.
             if await client.is_busy(sid):
                 return
-            meta = {k: v for k, v in auto.items() if k != "outage"}
-            meta["paused"] = float(auto.get("paused") or 0) + max(0.0, time.time() - since)
-            await client.patch_part(start_part, **{AUTO_FIELD: {**auto, "result": "inference_down",
-                                                                "reason": outage}})
-            await self._prompt(client, sid, persona, (
-                f"[DERPR] Your turn stopped because the model server did not answer ({outage}). It answers "
-                f"again now. Carry on with ticket `{task.id}` where you left off; this is still attempt "
-                f"{auto.get('attempt')}, and the outage does not count against it."), meta)
+            await self._carry_on(
+                client, sid, persona, self._auto_part(fresh[fresh_start]), fresh_auto,
+                since=float((fresh_auto.get("outage") or {}).get("since") or since),
+                result="inference_down", reason=outage,
+                prompt=(
+                    f"[DERPR] Your turn stopped because the model server did not answer ({outage}). It answers "
+                    f"again now. Carry on with ticket `{task.id}` where you left off; this is still attempt "
+                    f"{fresh_auto.get('attempt')}, and the outage does not count against it."
+                ),
+            )
         logger.info("codr agent: model server back; task %s attempt %s carries on", task.id, auto.get("attempt"))
+
+    async def _carry_on(
+        self, client: OpencodeClient, sid: str, persona: Any,
+        start_part: Dict[str, Any], auto: Dict[str, Any], *,
+        since: float, result: str, reason: str, prompt: str,
+    ) -> Dict[str, Any]:
+        """Close a non-attempt hold (`outage` or manual `pause`) and prompt a
+        carry-on turn in the same session, preserving `attempt`/`nudges`/`started`
+        and adding the held duration to `paused` so the overrun guard excludes
+        it (DP-518, DP-519). Caller holds `workspace_lock`."""
+        meta = {k: v for k, v in auto.items() if k not in ("outage", "pause")}
+        meta["paused"] = float(auto.get("paused") or 0) + max(0.0, time.time() - since)
+        await client.patch_part(start_part, **{AUTO_FIELD: {**auto, "result": result, "reason": reason}})
+        await self._prompt(client, sid, persona, prompt, meta)
+        return meta
+
+    # -- pause / resume (DP-519)
+
+    async def _find_open_turn(
+        self, client: OpencodeClient,
+    ) -> Optional[Tuple[str, Optional[str], List[Dict[str, Any]], int, Dict[str, Any]]]:
+        """Newest open task turn across all of this persona's root sessions."""
+        sessions = persona_sessions(await client.request("GET", "/session") or [], self.persona_name)
+        for s in sorted(sessions, key=lambda s: -int((s.get("time") or {}).get("updated") or 0)):
+            sid = str(s["id"])
+            msgs = await client.turn_messages(sid)
+            start = open_task_turn(msgs)
+            if start is not None:
+                auto = open_auto(msgs[start])
+                if auto is not None:
+                    return sid, self._ticket_of(s), msgs, start, auto
+        return None
+
+    async def pause(self) -> str:
+        """Pause the currently running codr ticket to free the inference server
+        (DP-519). Marks the turn paused in `derpr_auto` before aborting so a
+        concurrent tick or restart never runs `_finish` on the aborted turn,
+        aborts the session and any busy `pool` child sessions, and holds the
+        queue until `resume()` is called."""
+        ensure_opencode_supported()
+        async with workspace_lock(self.directory), aiohttp.ClientSession(headers=auth_headers()) as http:
+            client = OpencodeClient(http, self.directory)
+            found = await self._find_open_turn(client)
+            if found is None:
+                self._paused_ticket = None
+                raise ValueError(
+                    "codr has no running ticket to pause (use action='stop' to stop the agent while idle)."
+                )
+            sid, ticket, msgs, start, auto = found
+            task_id = str(auto.get("task") or ticket or "unknown")
+            if auto.get("pause"):
+                self._paused_ticket = task_id
+                raise ValueError(f"codr ticket '{task_id}' is already paused.")
+            status = await client.request("GET", "/session/status") or {}
+            end = turn_end(msgs, start)
+            state = status.get(sid) or {}
+            compaction_died = (state.get("type", "idle") == "idle"
+                               and bool(failed_compaction(msgs[start + 1:end])))
+            ended = end < len(msgs) or turn_finished(msgs, start) or compaction_died
+            is_outage = bool(auto.get("outage")) or (ended and provider_outage(msgs[start + 1:end]) is not None)
+            if ended and not is_outage:
+                raise ValueError(
+                    f"codr ticket '{task_id}' has already finished its turn and is awaiting its check."
+                )
+            now = time.time()
+            paused_acc = float(auto.get("paused") or 0)
+            if auto.get("outage"):
+                outage_since = float((auto.get("outage") or {}).get("since") or now)
+                paused_acc += max(0.0, now - outage_since)
+            updated_auto: Dict[str, Any] = {k: v for k, v in auto.items() if k != "outage"}
+            updated_auto["pause"] = {"since": now}
+            if paused_acc:
+                updated_auto["paused"] = paused_acc
+            # Patch BEFORE aborting: a tick or restart seeing the aborted turn
+            # must see `pause` already set and never run `_finish`.
+            await client.patch_part(self._auto_part(msgs[start]), **{AUTO_FIELD: updated_auto})
+            aborted_children = await self._abort_tree(client, sid)
+            self._progress = (None, 0.0)
+            self._paused_ticket = task_id
+            if ticket is not None:
+                await self._mirror(client, sid, ticket)
+        await self._post(
+            f"codr ticket `{task_id}` attempt {auto.get('attempt')}: paused. Queue held until resumed."
+        )
+        logger.info("codr agent: paused task %s attempt %s (aborted %d child session(s))",
+                    task_id, auto.get("attempt"), aborted_children)
+        extra = f" (and {aborted_children} child session(s))" if aborted_children else ""
+        return f"Paused codr ticket '{task_id}' (attempt {auto.get('attempt')}){extra}. Queue is held until resumed."
+
+    async def resume(self) -> str:
+        """Resume a manually paused codr ticket in the same session (DP-519),
+        reusing `_carry_on` so no attempt is used and paused time is excluded
+        from `max_seconds`."""
+        ensure_opencode_supported()
+        async with workspace_lock(self.directory), aiohttp.ClientSession(headers=auth_headers()) as http:
+            client = OpencodeClient(http, self.directory)
+            found = await self._find_open_turn(client)
+            if found is None or not found[4].get("pause"):
+                self._paused_ticket = None
+                raise ValueError("codr has no paused ticket to resume.")
+            sid, ticket, msgs, start, auto = found
+            task_id = str(auto.get("task") or ticket or "unknown")
+            task = next((t for t in self._tasks() if t.id == auto.get("task")), None)
+            if task is None:
+                await self._finish(client, sid, ticket, msgs[:turn_end(msgs, start)], start, auto)
+                self._paused_ticket = None
+                return (f"Ticket '{task_id}' is no longer in the queue; closed as aborted "
+                        "and freed the queue.")
+            persona = self.chat_system.personas.get(self.persona_name)
+            if persona is None:
+                raise ValueError(f"Persona '{self.persona_name}' not found; cannot resume.")
+            if await client.is_busy(sid):
+                raise ValueError(
+                    f"codr ticket '{task.id}' session is currently busy; try resuming once that turn finishes."
+                )
+            since = float((auto.get("pause") or {}).get("since") or time.time())
+            await self._carry_on(
+                client, sid, persona, self._auto_part(msgs[start]), auto,
+                since=since, result="paused", reason="paused by operator",
+                prompt=(
+                    f"[DERPR] Your turn was paused by the operator. Carry on with ticket `{task.id}` "
+                    f"where you left off; this is still attempt {auto.get('attempt')}, and the pause "
+                    "does not count against it."
+                ),
+            )
+            self._paused_ticket = None
+            if ticket is not None:
+                await self._mirror(client, sid, ticket)
+        await self._post(f"codr ticket `{task.id}` attempt {auto.get('attempt')}: resumed.")
+        logger.info("codr agent: resumed task %s attempt %s", task.id, auto.get("attempt"))
+        return f"Resumed codr ticket '{task.id}' (attempt {auto.get('attempt')})."
+
+    async def _abort_tree(self, client: OpencodeClient, sid: str) -> int:
+        """Abort `sid` and any busy descendant (`pool` subagent) sessions, then
+        wait for all of them to go idle. Returns how many children were aborted."""
+        await client.abort(sid)
+        sessions = await client.request("GET", "/session") or []
+        status = await client.request("GET", "/session/status") or {}
+        busy_children = [cid for cid in descendant_sessions(sessions, sid)
+                         if (status.get(cid) or {}).get("type", "idle") != "idle"]
+        for cid in busy_children:
+            await client.abort(cid)
+        await self._wait_all_idle(client, [sid, *busy_children])
+        return len(busy_children)
+
+    async def _wait_all_idle(self, client: OpencodeClient, sids: List[str], limit: float = 20.0) -> None:
+        tracked = set(sids)
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            status = await client.request("GET", "/session/status") or {}
+            if not any((status.get(s) or {}).get("type", "idle") != "idle" for s in tracked):
+                return
+            await asyncio.sleep(1.0)
 
     async def _give_up_outage(self, client: OpencodeClient, start_part: Dict[str, Any], auto: Dict[str, Any],
                               outage: str, task: CodrTask, limit: float) -> None:
@@ -1618,9 +1805,7 @@ class CodrAgent(Agent):
         logger.error("codr agent: task %s gave up after a %d s model server outage", task.id, int(limit))
 
     async def _wait_idle(self, client: OpencodeClient, sid: str, limit: float = 20.0) -> None:
-        deadline = time.monotonic() + limit
-        while await client.is_busy(sid) and time.monotonic() < deadline:
-            await asyncio.sleep(1.0)
+        await self._wait_all_idle(client, [sid], limit=limit)
 
     @staticmethod
     def _auto_part(message: Dict[str, Any]) -> Dict[str, Any]:

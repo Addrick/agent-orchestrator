@@ -112,6 +112,20 @@ class Agent(ABC):
         """Signal the agent to stop after the current deploy cycle."""
         self._shutdown_event.set()
 
+    async def pause(self) -> str:
+        """Pause this agent's current work (DP-519). Subclasses that support
+        pause override this; others refuse with NotImplementedError."""
+        raise NotImplementedError(f"Agent '{self.agent_name}' does not support pause.")
+
+    async def resume(self) -> str:
+        """Resume previously paused work (DP-519). Subclasses that support
+        resume override this; others refuse with NotImplementedError."""
+        raise NotImplementedError(f"Agent '{self.agent_name}' does not support resume.")
+
+    def status_extra(self) -> Dict[str, Any]:
+        """Optional subclass-specific status fields merged into AgentManager.get_status."""
+        return {}
+
     async def _on_start(self) -> None:
         """Hook for subclass-specific startup work. Called once before the first deploy."""
         pass

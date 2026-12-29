@@ -1743,3 +1743,229 @@ def test_a_refused_request_is_permanent_and_an_outage_is_not():
     assert LLMCommunicationError("bad", status_code=400).permanent
     assert not any(LLMCommunicationError("x", status_code=c).permanent for c in (408, 409, 429, 500, 503))
     assert not LLMCommunicationError("Cannot connect").permanent
+
+
+# --- DP-519: pause and resume a running codr ticket ---------------------------
+
+
+def _add_child_session(fake, parent_sid, *, busy=True):
+    """Add a child (`pool` subagent) session of `parent_sid` to FakeOpencode."""
+    cid = f"ses_child_{next(fake._ids)}"
+    parent = fake.sessions[parent_sid]
+    fake.sessions[cid] = {
+        "id": cid, "directory": parent["directory"], "parentID": parent_sid,
+        "title": "pool subagent", "time": {"created": 1, "updated": next(fake._ids)},
+    }
+    fake.messages[cid] = []
+    if busy:
+        fake.busy.add(cid)
+    return cid
+
+
+async def test_pause_aborts_parent_and_child_and_survives_restart_without_check(fake, tmp_path):
+    """DP-519: pausing aborts the ticket session and any busy `pool` child
+    session, marks `derpr_auto.pause` durably on the server, runs no check and
+    records no attempt across a restart, and holds the queue."""
+    _task(tmp_path, "01-a")
+    _task(tmp_path, "02-b")
+    fake.shell_output = _shell(check_passes=False)
+    agent, router = _agent(tmp_path)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    fake.busy.add(sid)
+    child = _add_child_session(fake, sid, busy=True)
+    grandchild = _add_child_session(fake, child, busy=True)
+    idle_child = _add_child_session(fake, sid, busy=False)
+
+    msg = await agent.pause()
+    assert "01-a" in msg and "2 child session" in msg
+    assert sid not in fake.busy and child not in fake.busy and grandchild not in fake.busy
+    aborted = {c[1].split("/")[2] for c in fake.calls if c[1].endswith("/abort")}
+    assert {sid, child, grandchild} <= aborted and idle_child not in aborted
+    assert agent.status_extra() == {"paused_ticket": "01-a"}
+
+    # Simulate opencode recording MessageAbortedError on the aborted turn.
+    fake.add(sid, "assistant", [{"type": "text", "text": "partial"}],
+             time={"created": 1, "completed": 2}, finish="stop",
+             error={"name": "MessageAbortedError", "data": {"message": "aborted"}})
+
+    # Fresh CodrAgent (DERPR restart) ticking several times: no check, no attempt, 02-b never starts.
+    restarted, _ = _agent(tmp_path)
+    await restarted.deploy()
+    await restarted.deploy()
+    assert restarted.memory_manager.rows == []
+    assert restarted.status_extra() == {"paused_ticket": "01-a"}
+    assert not any(s.get("title", "").endswith(":02-b") for s in fake.sessions.values())
+    assert not any("__DERPR_EXIT=" in script for _, script in fake.scripts)
+    assert "paused" in router.sent[-1][2].lower()
+
+
+async def test_pause_has_no_time_limit_and_resume_excludes_pause_from_max_seconds(fake, tmp_path, monkeypatch):
+    """DP-519: neither stall nor overrun fires while paused, and resuming
+    carries on in the same session with attempt unchanged and paused time
+    excluded from `max_seconds`."""
+    _task(tmp_path, "01-a")
+    fake.shell_output = _shell(check_passes=True)
+    now = [1_700_000_000.0]
+    mono = [1000.0]
+    monkeypatch.setattr(codr_agent.time, "time", lambda: now[0])
+    monkeypatch.setattr(codr_agent.time, "monotonic", lambda: mono[0])
+
+    agent, router = _agent(tmp_path, max_turn_seconds=100, stall_seconds=30)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    started_ts = _auto_messages(fake, sid)[0]["parts"][0]["metadata"][AUTO]["started"]
+
+    now[0] += 40
+    mono[0] += 40
+    await agent.pause()
+
+    # Sit paused for 10x max_turn_seconds and 100x stall_seconds: nothing fires.
+    now[0] += 3600
+    mono[0] += 3600
+    await agent.deploy()
+    assert agent.memory_manager.rows == []
+    assert len(_auto_messages(fake, sid)) == 1
+
+    # Resume (even from a fresh restarted agent): same session, attempt 1, paused == 3600.
+    restarted, _ = _agent(tmp_path, max_turn_seconds=100, stall_seconds=30)
+    resumed_msg = await restarted.resume()
+    assert "01-a" in resumed_msg and "attempt 1" in resumed_msg
+    assert restarted.status_extra() == {}
+
+    first, carry = _auto_messages(fake, sid)
+    assert first["parts"][0]["metadata"][AUTO]["result"] == "paused"
+    meta = carry["parts"][0]["metadata"][AUTO]
+    assert (meta["task"], meta["attempt"], meta["nudges"], meta["started"]) == ("01-a", 1, 0, started_ts)
+    assert meta["paused"] == pytest.approx(3600.0)
+    assert "paused" in carry["parts"][0]["text"].lower() and "carry on" in carry["parts"][0]["text"].lower()
+
+    # Run another 50s (total active = 40 + 50 = 90s < 100s limit): must NOT time out.
+    now[0] += 50
+    mono[0] += 50
+    _tool_step(fake, sid)
+    await restarted.deploy()
+    assert restarted.memory_manager.rows == []
+
+    # Finish and pass on attempt 1.
+    _reply(fake, sid)
+    await restarted.deploy()
+    (row,) = [r for r in restarted.memory_manager.rows if r["action_type"] == codr_agent.ATTEMPT_ACTION]
+    assert (row["outcome"], json.loads(row["action_payload"])["attempt"]) == ("pass", 1)
+
+
+async def test_stagr_owed_reply_still_runs_while_codr_is_paused(fake, tmp_path):
+    """DP-519: pausing codr pauses only codr, not stagr; stagr's ticket wakes
+    and DP-518 owed-reply retries keep running while a ticket is paused."""
+    from src.generation_events import DoneEvent
+    _task(tmp_path, "01-a")
+    fake.shell_output = _shell()
+    agent, router = _agent(tmp_path)
+    await agent.deploy()
+    await agent.pause()
+
+    settle = _Settle("CD-000", kind="codr_ticket")
+    agent.chat_system.confirmations = settle
+    woke = []
+
+    async def resume(fresh, *, kind, owed=(), **_):
+        woke.append((dict(fresh), list(owed), kind))
+        settle.owed.clear()
+        yield DoneEvent(text="CD-000 reported.", response_type=ResponseType.LLM_GENERATION)
+    agent.chat_system.stream_settle_deferrals = resume
+
+    await _wake_tick(agent)
+    assert woke == [({}, ["CD-000"], "codr_ticket")]
+    assert "stagr [CD-000]: CD-000 reported." in router.sent[-1][2]
+
+
+async def test_pause_during_outage_holds_indefinitely_and_excludes_both(fake, tmp_path, monkeypatch, model_server):
+    """Pausing a ticket already held in an outage folds the outage duration into
+    `paused`, clears `outage` (so `max_outage_seconds` never fires and server
+    recovery never auto-resumes), and explicit resume carries on."""
+    _task(tmp_path, "01-a")
+    fake.shell_output = _shell()
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(codr_agent.time, "time", lambda: now[0])
+    agent, _ = _agent(tmp_path, pool_url=model_server.url, max_outage_seconds=60)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    _errored(fake, sid)
+    await agent.deploy()                                       # outage noted at t=0
+
+    now[0] += 100
+    await agent.pause()                                        # paused at t=100
+
+    # Server comes back AND outage limit passes: must NOT auto-resume or timeout.
+    model_server.up = True
+    now[0] += 500
+    await agent.deploy()
+    assert len(_auto_messages(fake, sid)) == 1 and agent.memory_manager.rows == []
+
+    await agent.resume()
+    meta = _auto_messages(fake, sid)[1]["parts"][0]["metadata"][AUTO]
+    assert meta["paused"] == pytest.approx(600.0)
+
+
+async def test_chat_while_paused_does_not_inject_or_trigger_finish(fake, tmp_path):
+    """`auto_turn_running` is False for a paused turn, a completed chat turn in
+    the session while paused does not trigger `_finish`, and `resume` refuses
+    while a chat turn is actively busy."""
+    _task(tmp_path, "01-a")
+    fake.shell_output = _shell()
+    agent, _ = _agent(tmp_path)
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+    await agent.pause()
+
+    assert not opencode.auto_turn_running(fake.messages[sid])
+
+    # Chat turn starts and is busy: resume refuses rather than fold into chat.
+    fake.add(sid, "user", [{"type": "text", "text": "hey codr", "metadata": {opencode.KEY_FIELD: "k1"}}])
+    fake.busy.add(sid)
+    with pytest.raises(ValueError, match="currently busy"):
+        await agent.resume()
+
+    # Chat turn finishes: tick must still treat the ticket as paused, not ended.
+    fake.busy.discard(sid)
+    _reply(fake, sid, text="hi Adam")
+    await agent.deploy()
+    assert agent.memory_manager.rows == [] and len(_auto_messages(fake, sid)) == 1
+
+    await agent.resume()
+    assert len(_auto_messages(fake, sid)) == 2
+
+
+async def test_pause_and_resume_error_cases(fake, tmp_path):
+    fake.shell_output = _shell()
+    agent, _ = _agent(tmp_path, start_tasks=False)
+    await agent.deploy()
+
+    with pytest.raises(ValueError, match="no running ticket"):
+        await agent.pause()
+    with pytest.raises(ValueError, match="no paused ticket"):
+        await agent.resume()
+
+    _task(tmp_path, "01-a")
+    agent.cfg["start_tasks"] = True
+    await agent.deploy()
+    sid = _session(fake, "01-a")
+
+    # Already-paused refuses a second pause.
+    await agent.pause()
+    with pytest.raises(ValueError, match="already paused"):
+        await agent.pause()
+
+    # Ticket folder deleted while paused: resume closes as aborted and frees queue.
+    shutil.rmtree(tmp_path / "01-a")
+    msg = await agent.resume()
+    assert "aborted" in msg and agent.status_extra() == {}
+    assert _auto_messages(fake, sid)[0]["parts"][0]["metadata"][AUTO]["result"] == "aborted"
+
+    # Turn already finished normally: pause refuses instead of hiding the check.
+    _task(tmp_path, "02-b")
+    await agent.deploy()
+    sid2 = _session(fake, "02-b")
+    _reply(fake, sid2)
+    with pytest.raises(ValueError, match="already finished"):
+        await agent.pause()

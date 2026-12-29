@@ -874,6 +874,21 @@ codr task `CD-048` (Repeat switch) attempt 2/2: **FAIL** (43 min): FAIL: repeat 
   attempt ends `outage_timeout`. That ends the ticket, like `stuck`: the result
   is posted, stagr is told, and the next ticket can start. Requeue the ticket
   once the server is back.
+- **pausing and resuming a running ticket** (DP-519): to free the inference server
+  without throwing away the attempt, pause the `codr` agent via `manage_agent`
+  (`action: "pause"`, either directly through an agent-managing persona or by
+  asking stagr). DERPR marks the turn paused in `derpr_auto` on the opencode
+  server (so the pause survives a restart), then aborts codr's turn and any busy
+  `pool` child subagent sessions. While paused, no check runs, no attempt is
+  recorded, no stall or overrun guard fires, and no new ticket starts (there is
+  no pause time limit). Pausing codr does not pause stagr — you can still talk
+  to stagr and its owed replies still retry. Resume explicitly with
+  `manage_agent` (`action: "resume"`): DERPR closes the paused turn as `paused`,
+  adds the paused duration to the attempt's `paused` time (excluded from
+  `max_seconds`), and prompts a carry-on turn in the same session with the same
+  attempt number. Resume is refused during any automated wake or continuation
+  turn (including owed replies), even if `manage_agent` is set to `allow`, so
+  stagr can never resume codr on its own.
 
 Every attempt is recorded in the agent action log (ticket, attempt, outcome, run
 time, and codr's final reply), and as one line in codr's notes file for the ticket.
@@ -1817,7 +1832,7 @@ Prefer it over doing arithmetic in the model's head: give a persona `run_python`
 | `get_agent_status` | Read | View running state, deploy counts, error rates for agents |
 | `get_agent_history` | Read | Recent action log with optional ticket/customer filters |
 | `lookup_agent_history` | Read | Dereference one action series by `action_id` — returns the root row plus its child steps and context tags. Used to recover a full trajectory after a memory recall surfaces an `action_id:<n>` reference from a bridged agent experience. |
-| `manage_agent` | Write | Start, stop, or restart an agent |
+| `manage_agent` | Write | Start, stop, restart, pause, or resume an agent (pause/resume are supported by agents with resumable work, e.g. `codr`; other agents refuse them. `resume` is refused during automated wake/continuation turns.) |
 
 ### Notify Tool (requires `service_bindings: ["notify"]`)
 
@@ -2163,12 +2178,16 @@ allowlists, open connections, proxy log) and `set_sandbox_net` (flip any
 switch of either box; the operator's click is the approval).
 
 **ask or allow (DP-496, DP-497).** stagr ships with `copy_from_codr`,
-`queue_codr_task`, `retry_codr_ticket`, `request_network` and `request_web_access` under **ask**:
+`queue_codr_task`, `retry_codr_ticket`, `request_network`, `request_web_access` and
+`manage_agent` (scoped to `codr` only, DP-519) under **ask**:
 each call waits for your approval. Set one to **allow** in the Inspector's
 Tools tab (or with `set tool_policy`) and stagr runs it straight away, with no
 prompt — the same rule as every other tool ([Allow vs ask](#allow-vs-ask)).
 The choice is saved with the persona and survives a restart. A
 `queue_codr_task` run without a prompt still wakes stagr when its ticket ends.
+Even with `manage_agent` set to **allow**, `resume` is refused on any wake,
+owed-reply, or continuation turn: codr resumes only from your explicit message
+or approval.
 
 ### HuggingFace Model Tools (requires `service_bindings: ["huggingface"]`)
 
@@ -2774,7 +2793,7 @@ Detection runs during triage, before any agent reads the body. With quarantine i
 Personas with `service_bindings: ["agents"]` and the relevant tools enabled can:
 - Check status: Ask the persona to check agent status (invokes `get_agent_status`)
 - View history: Ask about recent agent actions (invokes `get_agent_history`)
-- Control lifecycle: Ask to start/stop/restart an agent (invokes `manage_agent`, requires confirmation in CONFIRM mode)
+- Control lifecycle: Ask to start/stop/restart/pause/resume an agent (invokes `manage_agent`, defaults to `ask` for confirmation; `stagr` is scoped to `codr` only and `resume` is refused on automated wake/continuation turns)
 
 There is no user-level permission system. Access to tools is controlled entirely by persona configuration (enabled tools and service bindings). Any user who can message a persona inherits that persona's tool access.
 

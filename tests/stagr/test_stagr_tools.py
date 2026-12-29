@@ -302,19 +302,23 @@ async def test_a_missing_source_is_reported(boxes):
 
 
 def test_the_shipped_persona_validates_clean_and_ships_unrestricted():
-    """stagr.json exposes exactly its eight tools, all in the one `stagr`
-    domain, so ToolPolicy has nothing to refuse and the persona is not
-    quarantined at load. The panel's two network tools (DP-465) are not among
-    them: stagr asks for a switch, it never flips one. The file is public, so
-    the operator sets origin_allowlist on their own instance (as for hypr)."""
+    """stagr.json exposes its stagr tools plus `manage_agent` (DP-519, scoped
+    to `codr` in AgentToolHandler, with `network_read_local_write` override),
+    so ToolPolicy has nothing to refuse and the persona is not quarantined at
+    load. The panel's network/copy tools (DP-465, DP-532) are not among them:
+    stagr asks for a switch, it never flips one. The file is public, so the
+    operator sets origin_allowlist on their own instance (as for hypr)."""
     persona = json.loads(_STAGR_JSON.read_text(encoding="utf-8"))["personas"][0]
     policy = ToolPolicy.from_dict(persona["tool_policy"])
+    policy.explicit_overrides = list(persona.get("explicit_overrides") or [])
     exposed = policy.filter_tools([t for t in ALL_TOOL_DEFINITIONS
                                    if t.get("service_binding") in (None, *persona["service_bindings"])])
     names = {t["function"]["name"] for t in exposed}
     panel_only = {"sandbox_net_status", "set_sandbox_net", "copy_codr_to_dt21"}
-    assert names == {t["function"]["name"] for t in STAGR_TOOLS} - panel_only == set(persona["enabled_tools"])
-    assert policy.explicit_overrides == [] and policy.validate_composition(exposed) == []
+    expected = ({t["function"]["name"] for t in STAGR_TOOLS} - panel_only) | {"manage_agent"}
+    assert names == expected == set(persona["enabled_tools"])
+    assert policy.explicit_overrides == ["network_read_local_write"]
+    assert policy.validate_composition(exposed) == []
     assert {t["function"]["name"] for t in STAGR_TOOLS if t["is_write"]} == {
         "request_web_access", "request_network", "copy_from_codr", "set_sandbox_net", "queue_codr_task",
         "retry_codr_ticket", "copy_codr_to_dt21"}
