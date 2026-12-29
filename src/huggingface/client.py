@@ -200,6 +200,11 @@ class HFClient:
         payload, _ = await self._request(url, params)
         return payload
 
+    async def generation_config(self, repo: str) -> Dict[str, Any]:
+        url = f"{self._base}/{validate_repo_id(repo)}/resolve/main/generation_config.json"
+        config = await self._get_json(url)
+        return config if isinstance(config, dict) else {}
+
     async def search_models(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
         """gguf repos matching ``query``, most-downloaded first.
 
