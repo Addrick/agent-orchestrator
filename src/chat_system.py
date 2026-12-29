@@ -538,6 +538,7 @@ class ChatSystem:
             channel=channel,
             server_id=server_id,
             memory_mode=persona.get_memory_mode(),
+            is_continuation=continuation is not None,
         )):
             try:
                 await self.request_builder.prepare_request(

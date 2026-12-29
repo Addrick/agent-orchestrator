@@ -31,6 +31,10 @@ class TurnContext:
     channel: str
     server_id: Optional[str]
     memory_mode: MemoryMode = MemoryMode.CHANNEL_ISOLATED
+    # DP-519: True during continuation turns (wakes, owed replies, post-approval
+    # summaries); False for turns initiated by an operator message or for a tool
+    # call executing after explicit operator approval.
+    is_continuation: bool = False
 
 
 _turn_context: ContextVar[Optional[TurnContext]] = ContextVar(

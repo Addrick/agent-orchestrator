@@ -238,6 +238,26 @@ def persona_sessions(sessions: List[Dict[str, Any]], persona_name: Optional[str]
             and (s.get("title") == own or str(s.get("title") or "").startswith(f"{own}:"))]
 
 
+def descendant_sessions(sessions: List[Dict[str, Any]], root_id: str) -> List[str]:
+    """Every child (and deeper descendant) session of `root_id`, via `parentID`."""
+    by_parent: Dict[str, List[str]] = {}
+    for s in sessions or []:
+        pid = s.get("parentID")
+        if pid:
+            by_parent.setdefault(str(pid), []).append(str(s["id"]))
+    found: List[str] = []
+    stack = list(by_parent.get(root_id, ()))
+    seen: Set[str] = {root_id}
+    while stack:
+        cid = stack.pop()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        found.append(cid)
+        stack.extend(by_parent.get(cid, ()))
+    return found
+
+
 def auth_headers(password: Optional[str] = None) -> Dict[str, str]:
     """Basic auth for an opencode server: codr's sandbox by default, or the one
     whose password is given (stagr, DP-456)."""
@@ -341,9 +361,12 @@ def turn_finished(messages: List[Dict[str, Any]], start: int) -> bool:
 
 def auto_turn_running(messages: List[Dict[str, Any]]) -> bool:
     """Whether the session's latest turn is one the codr agent started and it
-    has not finished."""
+    has not finished (and is not paused or held in an outage, DP-519)."""
     start = current_turn_start(messages)
-    return (start is not None and open_auto(messages[start]) is not None
+    if start is None:
+        return False
+    auto = open_auto(messages[start])
+    return (auto is not None and not auto.get("pause") and not auto.get("outage")
             and not turn_finished(messages, start))
 
 

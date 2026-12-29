@@ -434,3 +434,55 @@ async def test_an_owed_reply_and_a_new_result_of_one_conversation_get_one_contin
     assert "codr_ticket): passed" in sent and "codr_ticket): failed" in sent
     assert chat_system.confirmations.owed_of_kind(DEFERRAL_KIND_CODR_TICKET) == []
     assert chat_system.confirmations.pending_of_kind(DEFERRAL_KIND_CODR_TICKET) == []
+
+
+@pytest.mark.asyncio
+async def test_stagr_cannot_resume_codr_from_a_wake_continuation_even_under_allow(mocked_chat_system):
+    """DP-519 end to end: during a wake/continuation turn, `manage_agent(codr,
+    'resume')` is refused at the tool layer even when the persona lists
+    `manage_agent` under `allow` (and under `ask` it refuses without parking).
+    A turn from the operator's own message is allowed to resume."""
+    from unittest.mock import AsyncMock, MagicMock
+    from src.tools.agent_tool_handler import AgentToolHandler
+
+    chat_system, mem_manager = mocked_chat_system
+    mgr = MagicMock()
+    mgr.resume_agent = AsyncMock(return_value="Resumed codr ticket 'CD-002'.")
+    AgentToolHandler(mgr, mem_manager).register(chat_system.tool_manager)
+
+    persona = _confirm_persona(chat_system)
+    persona._name = "stagr"
+    chat_system.personas["stagr"] = persona
+    persona.set_service_bindings(["zammad", "agents"])
+    _policy(persona, allow=["create_ticket", "manage_agent"])
+
+    _tool(chat_system, "CD-001")
+    _set_engine(chat_system, [_calls(CALL), _text("Queued CD-001.")])
+    await _drain(chat_system.stream_response("stagr", "adam", "ops", "queue CD-001"))
+
+    resume_call = {"id": "res1", "name": "manage_agent", "arguments": {"agent_name": "codr", "action": "resume"}}
+
+    # Wake continuation tries to resume codr unprompted: refused!
+    _set_engine(chat_system, [_calls(resume_call), _text("Could not resume on wake.")])
+    events = await _drain(chat_system.stream_resolve_deferral(
+        "CD-001", kind=DEFERRAL_KIND_CODR_TICKET, status="passed", result={"state": "passed"}))
+    assert any(isinstance(e, DoneEvent) and "Could not resume" in e.text for e in events)
+    mgr.resume_agent.assert_not_awaited()
+    assert chat_system.confirmations.list_for("adam", "stagr") == []
+
+    # Under ask, a wake continuation still refuses immediately without parking.
+    _tool(chat_system, "CD-002")
+    _set_engine(chat_system, [_calls(CALL), _text("Queued CD-002.")])
+    await _drain(chat_system.stream_response("stagr", "adam", "ops", "queue CD-002"))
+    _policy(persona, allow=["create_ticket"], ask=["manage_agent"])
+    _set_engine(chat_system, [_calls(resume_call), _text("Blocked from parking resume.")])
+    await _drain(chat_system.stream_resolve_deferral(
+        "CD-002", kind=DEFERRAL_KIND_CODR_TICKET, status="passed", result={"state": "passed"}))
+    mgr.resume_agent.assert_not_awaited()
+    assert chat_system.confirmations.list_for("adam", "stagr") == []
+
+    # Direct user message turn under allow: succeeds!
+    _policy(persona, allow=["create_ticket", "manage_agent"])
+    _set_engine(chat_system, [_calls(resume_call), _text("Resumed codr.")])
+    await _drain(chat_system.stream_response("stagr", "adam", "ops", "resume codr"))
+    mgr.resume_agent.assert_awaited_once_with("codr")

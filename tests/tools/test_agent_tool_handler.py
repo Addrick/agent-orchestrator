@@ -29,6 +29,8 @@ def mock_agent_manager():
     mgr.start_agent = AsyncMock(return_value="Agent 'dispatch' started successfully.")
     mgr.stop_agent = AsyncMock(return_value="Agent 'dispatch' stopped successfully.")
     mgr.restart_agent = AsyncMock(return_value="Agent 'dispatch' started successfully.")
+    mgr.pause_agent = AsyncMock(return_value="Paused codr ticket 'CD-001'.")
+    mgr.resume_agent = AsyncMock(return_value="Resumed codr ticket 'CD-001'.")
     return mgr
 
 
@@ -189,9 +191,67 @@ class TestManageAgent:
         assert result["status"] == "success"
 
     @pytest.mark.asyncio
+    async def test_pause_action(self, handler, mock_agent_manager):
+        result = await handler._manage_agent(agent_name="codr", action="pause")
+        mock_agent_manager.pause_agent.assert_awaited_once_with("codr")
+        assert result["status"] == "success"
+
+    @pytest.mark.asyncio
+    async def test_resume_action(self, handler, mock_agent_manager):
+        result = await handler._manage_agent(agent_name="codr", action="resume")
+        mock_agent_manager.resume_agent.assert_awaited_once_with("codr")
+        assert result["status"] == "success"
+
+    @pytest.mark.asyncio
     async def test_unknown_action_raises(self, handler):
         with pytest.raises(ValueError, match="Unknown action"):
             await handler._manage_agent(agent_name="dispatch", action="explode")
+
+    @pytest.mark.asyncio
+    async def test_stagr_is_scoped_to_codr(self, handler, mock_agent_manager):
+        from src.tools.turn_context import TurnContext, turn_scope
+
+        stagr_user_turn = TurnContext(
+            persona_name="stagr", user_identifier="adam", channel="ops", server_id=None,
+            is_continuation=False,
+        )
+        with turn_scope(stagr_user_turn):
+            assert await handler._manage_agent_settled(agent_name="codr", action="pause") is None
+            res = await handler._manage_agent(agent_name="codr", action="pause")
+            assert res["status"] == "success"
+
+            settled = await handler._manage_agent_settled(agent_name="dispatch", action="stop")
+            assert settled is not None and "only manage" in settled["error"]
+            with pytest.raises(ValueError, match="only manage"):
+                await handler._manage_agent(agent_name="dispatch", action="stop")
+        mock_agent_manager.stop_agent.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_resume_refused_during_continuation_turn(self, handler, mock_agent_manager):
+        from src.tools.turn_context import TurnContext, turn_scope
+
+        wake_turn = TurnContext(
+            persona_name="stagr", user_identifier="adam", channel="ops", server_id=None,
+            is_continuation=True,
+        )
+        with turn_scope(wake_turn):
+            settled = await handler._manage_agent_settled(agent_name="codr", action="resume")
+            assert settled is not None and "Cannot resume" in settled["error"]
+            with pytest.raises(ValueError, match="Cannot resume"):
+                await handler._manage_agent(agent_name="codr", action="resume")
+            # Non-resume actions on codr are still allowed by scope.
+            assert await handler._manage_agent_settled(agent_name="codr", action="pause") is None
+        mock_agent_manager.resume_agent.assert_not_awaited()
+
+        user_turn = TurnContext(
+            persona_name="stagr", user_identifier="adam", channel="ops", server_id=None,
+            is_continuation=False,
+        )
+        with turn_scope(user_turn):
+            assert await handler._manage_agent_settled(agent_name="codr", action="resume") is None
+            res = await handler._manage_agent(agent_name="codr", action="resume")
+            assert res["status"] == "success"
+        mock_agent_manager.resume_agent.assert_awaited_once_with("codr")
 
 
 class TestLookupAgentHistory:

@@ -87,20 +87,23 @@ AGENT_TOOLS: List[Dict[str, Any]] = [
         "function": {
             "name": "manage_agent",
             "description": (
-                "Start, stop, or restart an autonomous agent. Agents are background "
-                "workers that poll for tasks and execute them independently. "
-                "This is a write operation and may require confirmation."
+                "Start, stop, restart, pause, or resume an autonomous agent. Agents are "
+                "background workers that poll for tasks and execute them independently. "
+                "Pause and resume are supported only by agents that hold resumable work "
+                "(e.g. 'codr'); other agents refuse them. Resume is refused during "
+                "automated wake or continuation turns and requires an explicit operator "
+                "request. This is a write operation and may require confirmation."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "agent_name": {
                         "type": "string",
-                        "description": "The agent to manage (e.g. 'dispatch').",
+                        "description": "The agent to manage (e.g. 'dispatch', 'codr').",
                     },
                     "action": {
                         "type": "string",
-                        "enum": ["start", "stop", "restart"],
+                        "enum": ["start", "stop", "restart", "pause", "resume"],
                         "description": "The lifecycle action to perform.",
                     },
                 },
