@@ -753,13 +753,30 @@ details:not([open]) > .infra-h { margin-bottom: 0; }
 .infra-table th { padding: 4px 8px; text-align: left; font-weight: 400; font-size: 10.5px; color: var(--ink-dim); white-space: nowrap; }
 .infra-table .btn { padding: 4px 10px; }
 .infra-scroll { overflow-x: auto; }
-.infra-models td { white-space: nowrap; color: var(--ink-2); font-size: 12px; }
+.infra-models td { padding: 3px 8px; line-height: 1.25; white-space: nowrap; color: var(--ink-2); font-size: 12px; }
 .infra-models tr.on td { background: var(--ok-bg); }
 .infra-models td.model { width: 100%; max-width: 0; min-width: 190px; color: var(--ink); }
 .infra-models td.model > div { overflow: hidden; text-overflow: ellipsis; }
-.infra-models .file { padding-left: 15px; font-size: 10.5px; color: var(--ink-dim); }
+.infra-models .file { padding-left: 15px; font-size: 10px; color: var(--ink-dim); }
 .infra-models .pill { margin-left: 6px; }
 .infra-models .none { color: var(--ink-faint); }
+.infra-models tr.infra-group td { padding: 0; background: var(--panel-2); border-top: 1px solid var(--line); }
+.infra-group-btn {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 8px;
+  border: 0; background: none; color: var(--ink-dim);
+  font: 600 10px var(--sans); letter-spacing: 0.6px; text-transform: uppercase;
+  text-align: left; cursor: pointer;
+}
+.infra-group-btn:hover { color: var(--ink); background: var(--panel-3); }
+.infra-group-caret { width: 10px; font-size: 9px; color: var(--ink-faint); }
+.infra-group-count { color: var(--ink-faint); font-weight: 400; }
+.infra-group-active { display: inline-flex; align-items: center; color: var(--ok); text-transform: none; letter-spacing: 0; font-weight: 500; }
+.infra-group-active .infra-dot { margin-right: 5px; }
+.infra-group-meta { margin-left: auto; color: var(--ink-faint); font-family: var(--mono); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.infra-refresh { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 11px; }
+.infra-spin { display: inline-block; animation: infra-spin 0.9s linear infinite; }
+@keyframes infra-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .infra-spin { animation: none; } }
 .infra-range { position: relative; width: 84px; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--panel-3); }
 .infra-range > i { position: absolute; top: 0; height: 100%; min-width: 3px; border-radius: 2px; background: var(--accent); }
 .pill.infra-on { color: var(--ok); border-color: rgba(132,207,143,0.45); }

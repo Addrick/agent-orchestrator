@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getInfraStatus, runInfraAction, runInfraLookup } from '../api/client'
 import { hasControlToken } from '../api/control_token'
+import { readPref, writePref } from '../state/persist'
 import type {
   InfraAction,
   InfraGuest,
@@ -21,6 +22,40 @@ import { InfraModels } from './InfraModels'
 // those tools return.
 
 const POLL_MS = 15_000
+
+// DP-563: last successful status read, shown immediately on reopen/reload
+// while a fresh read runs (list_models is many SSH round trips).
+const STATUS_CACHE_KEY = 'infra_status_cache'
+
+interface CachedStatus {
+  status: InfraStatus
+  readAt: string
+}
+
+let memStatusCache: CachedStatus | null = null
+
+function validateCachedStatus(raw: unknown): CachedStatus | null {
+  if (!raw || typeof raw !== 'object') return null
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.readAt !== 'string' || Number.isNaN(Date.parse(rec.readAt))) return null
+  const s = rec.status
+  if (!s || typeof s !== 'object' || typeof (s as Record<string, unknown>).enabled !== 'boolean') {
+    return null
+  }
+  return { status: s as InfraStatus, readAt: rec.readAt }
+}
+
+function loadCachedStatus(): CachedStatus | null {
+  return readPref<CachedStatus | null>(STATUS_CACHE_KEY, memStatusCache, (raw) =>
+    validateCachedStatus(raw) ?? memStatusCache,
+  )
+}
+
+function saveCachedStatus(status: InfraStatus, at: Date): void {
+  const entry: CachedStatus = { status, readAt: at.toISOString() }
+  memStatusCache = entry
+  writePref(STATUS_CACHE_KEY, entry)
+}
 
 // DP-536: node jobs this browser started (installs, cold-tier promotions).
 // The node keeps no list of them, so the panel does, in localStorage.
@@ -126,8 +161,10 @@ function SectionError({ message }: { message?: string }) {
 }
 
 export function InfraPanel() {
-  const [status, setStatus] = useState<InfraStatus | null>(null)
-  const [readAt, setReadAt] = useState<Date | null>(null)
+  const [cached] = useState<CachedStatus | null>(loadCachedStatus)
+  const [status, setStatus] = useState<InfraStatus | null>(cached?.status ?? null)
+  const [readAt, setReadAt] = useState<Date | null>(cached ? new Date(cached.readAt) : null)
+  const [stale, setStale] = useState<boolean>(cached !== null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -169,8 +206,11 @@ export function InfraPanel() {
       try {
         const s = await getInfraStatus()
         if (!alive) return
+        const now = new Date()
+        saveCachedStatus(s, now)
         setStatus(s)
-        setReadAt(new Date())
+        setReadAt(now)
+        setStale(false)
         setErr('')
       } catch (e) {
         if (alive) setErr(e instanceof Error ? e.message : String(e))
@@ -319,9 +359,24 @@ export function InfraPanel() {
         <h2 style={{ margin: 0, fontSize: 15, letterSpacing: 0.5 }}>⌬ INFRA — Proxmox node</h2>
         <div className="grow" />
         <span style={{ fontSize: 11, opacity: 0.6 }}>
-          {loading ? 'reading…' : readAt ? `read ${readAt.toLocaleTimeString()}` : ''}
+          {loading
+            ? readAt
+              ? `${stale ? 'cached' : 'read'} ${readAt.toLocaleTimeString()} · refreshing…`
+              : 'reading…'
+            : readAt
+              ? `${stale ? 'cached' : 'read'} ${readAt.toLocaleTimeString()}`
+              : ''}
         </span>
-        <button className="btn" disabled={loading} onClick={() => reload.current()}>
+        <button
+          className="btn infra-refresh"
+          disabled={loading}
+          onClick={() => reload.current()}
+          title="Refresh status"
+          aria-label="Refresh status"
+        >
+          <span className={loading ? 'infra-spin' : undefined} aria-hidden="true">
+            ↻
+          </span>{' '}
           Refresh
         </button>
       </div>
