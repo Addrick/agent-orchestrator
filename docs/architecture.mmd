@@ -7,7 +7,7 @@ flowchart TB
         SCRUB["<b>Egress &amp; Log Scrubber</b><br/><i>scrubber.py</i>"]
         DISCORD["<b>Discord Bot</b><br/><i>discord_bot.py</i>"]
         GMAIL["<b>Gmail Bot</b><br/><i>gmail_bot.py (PoC)</i>"]
-        PORTAL["<b>KoboldAdapter</b><br/><i>/derpr · FastAPI</i>"]
+        PORTAL["<b>KoboldEngineAdapter</b><br/><i>/derpr · FastAPI</i>"]
     end
 
     %% ---------- 2. Core Orchestration Engine Monolith ----------
@@ -17,7 +17,7 @@ flowchart TB
         subgraph KERNEL_COLLAB["Kernel Collaborators"]
             direction LR
             BL["<b>BotLogic</b><br/><i>message_handler.py</i>"]
-            PER["<b>PersonaStore</b><br/><i>persona.py</i>"]
+            PER["<b>Persona persistence</b><br/><i>personas/store.py</i>"]
             REQ["<b>RequestBuilder</b><br/><i>request_builder.py</i>"]
             CONF["<b>ConfirmationManager</b><br/><i>confirmations.py</i>"]
             PERSIST["<b>TurnPersistence</b><br/><i>turn_persistence.py</i>"]
@@ -41,7 +41,6 @@ flowchart TB
     subgraph MEMORY["4. Tiered Memory Subsystem"]
         direction TB
         MM["<b>MemoryManager</b><br/><i>memory_manager.py</i>"]
-        ROUTER["<b>MemoryRouter</b><br/><i>router.py</i>"]
         BABC{{"<b>MemoryBackend ABC</b>"}}
         subgraph BACKENDS["Memory Storage Backends"]
             direction LR
@@ -58,8 +57,8 @@ flowchart TB
         AGM["<b>AgentManager Dispatcher</b><br/><i>agent_manager.py</i>"]
         subgraph WORKERS["Isolated Autonomous Agents"]
             direction LR
-            SC["<b>SqliteConsolidator</b><br/><i>15m episodic chunking</i>"]
-            MC["<b>MemoryConsolidator</b><br/><i>hourly L1 &rarr; L2 merging</i>"]
+            SC["<b>SqliteConsolidator</b><br/><i>segment and summarize</i>"]
+            CODR["<b>CodrAgent</b><br/><i>coding tasks and checks</i>"]
             ZA["<b>ZammadBot</b><br/><i>ticket triage pipeline</i>"]
             DA["<b>DispatchAgent</b><br/><i>priority &amp; routing</i>"]
             MANAGR["<b>ManagrAgent</b><br/><i>autonomous workflows</i>"]
@@ -71,7 +70,7 @@ flowchart TB
     %% ---------- 6. External Services & Container Storage ----------
     subgraph EXTERNAL["6. External Services &amp; Container Infrastructure"]
         direction LR
-        LLM[("<b>LLM Provider APIs</b><br/>OpenAI · Anthropic · Gemini · Local OAI")]
+        LLM[("<b>LLM Provider APIs</b><br/>OpenAI · Anthropic · Gemini · Local OAI · CLI · opencode")]
         ZAPI[("<b>Zammad REST API</b>")]
         SQLITE[("<b>SQLite DB File</b><br/>User_Interactions · vec_*")]
         HDB[("<b>Hindsight Container</b><br/>Postgres + pgvector")]
@@ -94,8 +93,7 @@ flowchart TB
     CHAT --> PERSIST
 
     REQ --> MM
-    REQ -. "Memory Recall" .-> ROUTER
-    ROUTER --> BABC
+    REQ -. "Memory recall" .-> BABC
 
     LOOP --> ENG
     LOOP --> TM
@@ -118,14 +116,14 @@ flowchart TB
     APP --> AGM
     APP -.-> CHAT
     AGM --> SC
-    AGM --> MC
+    AGM --> CODR
     AGM --> ZA
     AGM --> DA
     AGM --> MANAGR
     AGM --> REMIND
 
     SC -.-> MM
-    MC -.-> MM
+    CODR -.-> LLM
     ZA -.-> ZAPI
     DA --> NR
     DA -.-> ZAPI
@@ -144,6 +142,6 @@ flowchart TB
     class BOOTSTRAP,VAULT,SCRUB,DISCORD,GMAIL,PORTAL edge_style;
     class CHAT,BL,PER,REQ,CONF,PERSIST core_style;
     class LOOP,ENG,TM,MCP,PROP driver_style;
-    class MM,ROUTER,BABC,BSQL,BHIND,EMB mem_style;
-    class APP,AGM,SC,MC,ZA,DA,MANAGR,REMIND,NR fleet_style;
+    class MM,BABC,BSQL,BHIND,EMB mem_style;
+    class APP,AGM,SC,CODR,ZA,DA,MANAGR,REMIND,NR fleet_style;
     class LLM,ZAPI,SQLITE,HDB ext_style;

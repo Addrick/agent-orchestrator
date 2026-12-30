@@ -87,7 +87,7 @@ reports through its own path.
 
 ### Web Portal
 
-The web portal is the React UI at `/derpr` (next section), served by the FastAPI adapter (`KoboldAdapter`) on the same port; `/` redirects to it. It talks to the engine over the OpenAI-style `/v1/chat/completions` route — the engine rebuilds history from the database, applies the persona's template and budget, and persists every turn.
+The web portal is the React UI at `/derpr` (next section), served by the FastAPI adapter (`KoboldEngineAdapter`) on the same port; `/` redirects to it. It talks to the engine over the OpenAI-style `/v1/chat/completions` route — the engine rebuilds history from the database, applies the persona's template and budget, and persists every turn.
 
 > **The Kobold Lite portal is gone (DP-365).** The customised Kobold Lite UI that used to live at `/portal` has been removed, together with the kobold-native generation routes only it used (`/api/v1/generate`, `/api/extra/generate/stream`, `/api/extra/generate/check`, `/api/extra/tokencount`), its version/config probes, and its savefile export (`/api/v1/session/{persona}/kobold_export`). A KoboldCPP-native client should talk to KoboldCPP directly; an OpenAI-style client can use `/v1/chat/completions`.
 
@@ -484,7 +484,7 @@ makes for fuzzy model matching.
 | Command | Description |
 |---------|-------------|
 | `dump_last` | Summary of the last API request (model, context size, tools, generation params) |
-| `dump_history` | Full context dump as a downloadable file — the exact history array sent to the model on the last request. (This command was previously documented here as `dump_context`, which has never existed.) |
+| `dump_history` | Full context dump as a downloadable file — the exact history array sent to the model on the last request. |
 | `help` | Show command list and active personas |
 | `update_models` | Refresh available model list from configuration |
 
@@ -2122,9 +2122,7 @@ before, check `list_models` rather than assuming.
 Half of every Proxmox and HuggingFace tool runs on the node itself: the scripts in
 `services/pve/` (the SSH wrapper, the model installer, the tier script, the unit
 template, the gguf header reader, and the egress script). Those are copied to the node **by hand**, so
-CI cannot tell when the node is running older copies than the container. From
-2026-08-21 to 2026-10-08 it was, and `install_model` failed on every call without
-anyone noticing.
+CI cannot tell when the node is running older copies than the container.
 
 So each time derpr starts, it hashes the copies it shipped with and asks the node
 for the sha256 of its own. If any differ, are missing, or can't be checked, one
@@ -2243,15 +2241,11 @@ visible in `list_models` as a `tier` field.
 | **hot** | `/srv/models`, on a dedicated 2 TB NVMe | ~1.8 TiB | koboldcpp can serve it right now |
 | **cold** | `/srv/archive/models`, on the archive HDD | ~840 GiB | installed and kept, but must be promoted before it can serve |
 
-> **Since 2026-10-07 the split is vestigial.** The hot tier used to be a
-> ~120 GiB thin LV carved from the same pool as the guests' disks, which is
-> what made a separate cold tier worth having. It is now its own 2 TB disk, so
-> it is larger than the cold tier and eviction effectively never fires, and
-> **new installs land hot** (DP-416). The cold tier now holds only models
-> installed before that; activating one of them still promotes it as below. A
-> model installed hot has no archive copy, so eviction will never remove it.
+> **New installs land on the hot tier.** They have no archive copy, so eviction
+> skips them. Activating an older model stored on the cold tier promotes it to
+> hot storage as described below.
 
-**For models installed before DP-416, the cold copy is the authoritative one** —
+**For models with an archive copy, the cold copy is authoritative** —
 the hot tier is a cache of the handful currently worth keeping on fast storage.
 That is what makes eviction safe: dropping such a model from the hot tier
 deletes a copy, never the model, and the worst case is the minutes it takes to
@@ -2319,16 +2313,9 @@ move, the node refuses:
 - insufficient free space on the **models** disk — the larger of 2 GiB or 5% of
   the download is kept free.
 
-  ⚠️ This check reads `df`, which is only the truth on an ordinary partition.
-  Until DP-340 it read `df` against `/srv/models` when that was a **thin LV**,
-  where `df` reports the volume's free space and is structurally blind to the
-  *pool* behind it running out. On 2026-08-21 it saw 75 GiB free over a pool
-  with 14 GiB left, passed a 22 GB download, and wedged every guest on the node
-  into a read-only filesystem. DP-340 moved downloads to the archive disk;
-  DP-416 moved them back once `/srv/models` became its own disk (2026-10-07),
-  where `df` is the truth again. Promotion of a cold model keeps a pool-aware
-  check, but the pool it reads no longer backs `/srv/models`, so that check
-  only caps hot-tier free space at whatever the guests' pool has left.
+  The installer checks free space with `df`. On thin-provisioned storage, also
+  verify that the underlying pool can accommodate the download. Promotion
+  from cold storage uses the smaller of the volume and pool free-space figures.
 
 And after downloading, a sha256 mismatch deletes the partial file and fails the
 job. Size matching is not proof.
@@ -2832,7 +2819,10 @@ The semantic memory tier can be backed by [vectorize-io/hindsight](https://githu
 
 ### Deployment
 
-**Production (since 2026-05-19):** Hindsight runs in CT100 (on Proxmox host `derpr` since 2026-10-21), bound to `0.0.0.0:8888`; the instance's `HINDSIGHT_URL` points there (the shipped default is `http://localhost:8888`). The stack is **maintained out-of-repo** on that host — a Linux container since the 2026-06-23 Proxmox cutover — under `/opt/configs/hindsight/` (compose file + `kobold-lb.conf` + engine patches; the `C:\Server\Hindsight\` path older notes quote is the retired Windows install) — this repo no longer ships a Hindsight compose template. For offline/local development, recreate a compose from the host copy (bind `127.0.0.1:8888` and point the kobold-proxy upstream at a reachable kobold).
+Set `HINDSIGHT_URL` to the API endpoint reachable from the engine (default
+`http://localhost:8888`). The Hindsight stack is managed separately. For
+local development, bind the API to `127.0.0.1:8888` and configure the proxy
+with a model server reachable from its container.
 
 The stack runs two containers:
 
@@ -2963,6 +2953,6 @@ derpr: We settled on the 45% floor with a 30s spin-down delay.
 | Max LLM round trips per request | 25 | `MAX_TOOL_ITERATIONS` — runaway guard only. A persona with its own `max_tool_calls` gets a guard the same distance above its budget (`max_tool_calls + MAX_TOOL_ITERATIONS - MAX_TOOL_CALLS`). A turn normally ends by spending `MAX_TOOL_CALLS`; this catches a loop that talks to the provider without spending the call budget — since DP-404, a model that keeps naming tools it was not offered (refused calls are not charged) |
 | Max response tokens | 4096 | `DEFAULT_TOKEN_LIMIT` |
 | Default total context budget | 131072 tokens | `DEFAULT_MAX_CONTEXT_TOKENS` |
-| Proposal approval window | 24 hours | `PENDING_ACTION_TTL` — DP-297 renamed and raised this from `PENDING_CONFIRMATION_TIMEOUT` (300s), since a park became a queue worked through later rather than a blocking modal. DP-319 made the store durable, so this is now the real deadline rather than min(this, uptime) |
+| Tool approval window | 24 hours | `PENDING_ACTION_TTL` applies across restarts. |
 | Decided-proposal retention | 7 days | `PARK_ROW_RETENTION` — how long a resolved park's row is kept so a re-proposal can be recognized |
 | Re-execution guard window | 15 minutes | `PARK_REEXECUTION_GUARD_WINDOW` |

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Async, provider-agnostic LLM orchestration engine (Discord / Gmail / Zammad interfaces).
+Async, provider-agnostic LLM orchestration engine for Discord, the web portal and Zammad. Gmail is an unused proof of concept.
 
 **This file holds only what is specific to *this* repo.** The workflow and behavioural
 rules — ticket IDs, fetch-before-read, worktrees, staging, QA gates, PR/merge policy,
@@ -53,7 +53,7 @@ Worktree venv provisioning, hook behaviour and teardown:
 | `docs/user_guide.md` | what users can do. **Also the spec** — describe new behavior here in plain language *before* implementing |
 | `docs/architecture/architecture.md` | how it works internally. **Canonical** (`memory/codebase/architecture.md` is a pointer stub) |
 | `docs/capability_map.md` | capability → implementations. The inverse index the other two structurally cannot be |
-| `docs/mechanism_ledger.md` | the same question keyed on **mechanism** — trigger · durable store · idempotency · resumer · gate. Regenerated from source, not maintained |
+| `docs/mechanism_ledger.md` | the same question keyed on **mechanism** — trigger · durable store · idempotency · resumer · gate. Maintained by hand against source |
 
 Update `user_guide.md`, `architecture.md` and `capability_map.md` **in the same commit as
 the code**. A second implementation of an existing capability is recorded as `by design`

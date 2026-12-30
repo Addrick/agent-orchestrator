@@ -50,7 +50,7 @@ tickets merged since (DP-360–365) are infra, eval-harness and error-message ch
 not touch mechanism families A–F, and `python scripts/arch_audit.py similar concepts`
 surfaces no near-duplicate pair that `capability_map.md` has not already classified. ⚠️ That
 is a **probe**, not a regeneration — see the caveat at the foot of this file: the ledger is
-hand-maintained (`CLAUDE.md` still says "regenerated from source") and **no regeneration script exists**. `arch_audit.py`
+hand-maintained and **no regeneration script exists**. `arch_audit.py`
 works at the *name* level that this file's own false-positive section calls the wrong one.
 
 **Re-checked 2026-10-01 at `d1c514a`** (DP-252, 379, 382, 402–404, 406–410 merged since). Still a
@@ -211,6 +211,7 @@ does not contradict a recorded decision; it widens the audit queue by one.
 
 | trigger | durable store | idempotency | resumes / consumes | gate |
 |---|---|---|---|---|
+| Open the INFRA panel | browser preference `infra_status_cache` with in-memory fallback | replace snapshot on successful read | `InfraPanel` validates the snapshot and refreshes it on mount | cached status is marked stale until refreshed |
 | Read of the park store | `Parked_Writes` | `_take_expired` row claim | `sweep_expired` (+ `rebuild_from_store` boot pass, `purge_parked_writes` retention throttled by `PARK_PURGE_INTERVAL`) | — |
 | Read of the proposal store | `Proposals` | status transition | `expire_stale_proposals` (lazy sweep on read) | — |
 | fixr tool call | `fixr_agents` | — | `_prune_agents` / `dispatcher.prune` | — |

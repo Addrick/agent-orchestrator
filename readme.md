@@ -1,44 +1,34 @@
 # agent-orchestrator
 
-An internal platform that runs LLM agents across Discord, a web portal and a Zammad help desk. One streaming, tool-calling interface covers cloud and local models. Writes wait for human approval by default, and code runs in isolated sandboxes. About 3,600 automated tests; CI also checks types, lint and architecture layers.
+An asynchronous Python platform used internally to run LLM agents across Discord, a web portal and a Zammad help desk. Agents triage tickets, route notifications and run code in isolated sandboxes. By default, a human approves each write before it runs.
 
 > **Status:** in active development and used internally. There is no public release, and configuration and module layout change often.
 
 ## What it does
 
-- **Chat orchestration.** One `ChatSystem` brokers requests across seven providers (OpenAI, Anthropic, Google Gemini/Gemma, a local KoboldCPP or Strata server over OpenAI chat-completions, the `agy` and Claude Code CLIs, and an `opencode serve` session — DP-448). Streaming-first: token deltas, tool calls, and tool results all flow through a single event stream.
-- **Multi-interface.** Discord bot (primary), Zammad agents, and a FastAPI web portal (React, at `/derpr`) with persona CRUD, DB-as-source history, version chevrons for regenerations, and engine-side prompt/budget management on the OAI route. A Gmail connector exists as an unused proof of concept.
-- **Persona system.** Stateful LLM configs with `ExecutionMode` (AUTONOMOUS / CONFIRM) and `MemoryMode` (CHANNEL_ISOLATED, SERVER_WIDE, PERSONAL, GLOBAL, TICKET_ISOLATED). Runtime-mutable through `set` commands; persisted to `data/personas.json`.
-- **Tool loop.** JSON-schema tools dispatched via `ToolManager`, budgeted at 15 executed tool calls per request by default (plus a 25-round-trip runaway guard; a persona can set its own budget — any whole number ≥ 1, no upper cap since DP-513 — and its guard moves with it — DP-428), with read/write classification, service-binding gating, and a per-tool off · allow · ask policy as the only approval gate — `ask` parks the call for a human, `allow` runs it; writes default to `ask`, regardless of execution mode (DP-497).
-- **Autonomous agents.** Background workers on interval schedules: `ZammadBot` (multi-stage triage via system personas), `DispatchAgent` (priority + notification routing), `ReminderAgent` (open-ticket nudges), `ManagrAgent` (triage manager that emits human-approved proposals), `CodrAgent` (runs codr `CD-NNN` tickets on the opencode server), `SqliteConsolidator` (segment + summarize + embed, SQLite backend only). Also: the `fixr` self-edit supervisor, Proxmox and HuggingFace model-management tools, an MCP client and bridge, and an optional voice pipeline — see `docs/architecture/overview.md`.
-- **Tiered memory.** Sliding-window history from SQLite plus semantic recall via either `SqliteSemanticBackend` (default, sqlite-vec) or `HindsightBackend` (alpha, REST to a Dockerised hindsight + pgvector). Engine-side recall is routed through the `MemoryBackend` ABC; transcript layer (logging, suppression, edit/version history, audit) stays on `MemoryManager`.
+- **Models.** Stream responses and tool calls through one interface across seven cloud, local and CLI providers.
+- **Personas.** Configure each agent’s model, conversation scope, tool permissions and execution budget.
+- **Tool approval.** Disable a tool, let it run, or ask a human. A pending decision survives a restart.
+- **Background work.** Schedule reminders, triage incoming email through Zammad and run coding tasks against acceptance checks.
+- **Memory.** Keep transcripts in SQLite and retrieve relevant past conversations with sqlite-vec or Hindsight.
+
+The separate Gmail connector is an unused proof of concept.
 
 ## Architecture
 
-```mermaid
 flowchart TB
-    EDGE["<b>Client Interfaces &amp; Security Edge</b><br/>Discord · Portal &nbsp;·&nbsp; Bootstrap · Vault · Scrubbers"]
-    CORE["<b>Core Orchestration Engine Monolith</b><br/>ChatSystem Kernel · RequestBuilder · PersonaStore · ConfirmationManager · TurnPersistence"]
-    DRIVERS["<b>Pluggable Drivers &amp; Tooling Engine</b><br/>ToolLoop · TextEngine → LLM Providers &nbsp;·&nbsp; ToolManager · MCP Bridge · Proposals"]
-    FLEET["<b>Autonomous Worker Fleet &amp; Storage Infrastructure</b><br/>Background Daemons (Consolidators/Triage/Dispatch) &nbsp;·&nbsp; Memory Subsystem · SQLite / Hindsight"]
-
-    EDGE    --> CORE
-    CORE    --> DRIVERS
-    DRIVERS --> FLEET
-
-    classDef edge_s   fill:#E3F2FD,stroke:#455A64,color:#1A1A1A;
-    classDef core_s   fill:#FFF3E0,stroke:#455A64,color:#1A1A1A;
-    classDef driver_s fill:#F3E5F5,stroke:#455A64,color:#1A1A1A;
-    classDef fleet_s  fill:#E8F5E9,stroke:#455A64,color:#1A1A1A;
-    class EDGE edge_s;
-    class CORE core_s;
-    class DRIVERS driver_s;
-    class FLEET fleet_s;
+```mermaid
+    clients["Discord · Web portal · Zammad agents"] --> chat["ChatSystem"]
+    chat --> request["RequestBuilder"]
+    request --> recall["SQLite or Hindsight recall"]
+    chat --> loop["ToolLoop"]
+    loop --> models["TextEngine · model providers"]
+    loop --> tools["ToolManager"]
+    chat --> persistence["TurnPersistence"]
+    persistence --> transcripts["SQLite transcripts"]
 ```
 
-Async pipeline: any interface produces a request, `ChatSystem` runs a streaming tool loop over the configured persona's model, and resolved turns persist into a tiered memory store while background agents triage tickets and consolidate long-term memory out-of-band.
-
-Full component diagram (every class, every edge) → [`docs/architecture.mmd`](docs/architecture.mmd) · component reference → [`docs/architecture/architecture.md`](docs/architecture/architecture.md).
+Component diagram → [`docs/architecture.mmd`](docs/architecture.mmd) · component reference → [`docs/architecture/architecture.md`](docs/architecture/architecture.md).
 
 ## Tech stack
 
@@ -61,6 +51,8 @@ src/
                          and one streaming driver per provider in providers/
   llm_errors.py          LLMCommunicationError leaf
   message_handler.py     BotLogic — dev commands (set/what/dump_*/help/…)
+  request_builder.py     History, memory recall and tool selection
+  turn_persistence.py    Turn logging and memory retention
   persona.py             Persona dataclass + modes
   generation_events.py   Streaming event surface (TokenEvent, DoneEvent, …)
   tools/                 Tool definitions, ToolManager, ToolLoop, turn_context
@@ -83,7 +75,7 @@ src/
   app_manager.py         Top-level lifecycle
   main.py                Startup wiring
 config/                  global_config.py, default_personas.json,
-                         system_personas.json, agents.json, optional_personas/
+                         system_personas.json, agents.json, model_benchmarks.json, optional_personas/
                          (codr, hypr, stagr), codr_tasks/, codr_workspace/
 docs/                    user_guide.md (user-facing spec), architecture/
 memory/                  (gitignored) private notes repo, absent from a public clone
@@ -136,17 +128,18 @@ All variables are read directly via `os.environ` — set them in `.env` or your 
 | `OPENAI_API_KEY` | OpenAI provider |
 | `ANTHROPIC_API_KEY` | Anthropic provider |
 | `GOOGLE_GENERATIVEAI_API_KEY` | Gemini/Gemma + embeddings |
-| `LOCAL_LLM_URL` | Override for the local KoboldCPP / Strata endpoint (default in `config/global_config.py`); the portal statusline can switch it at runtime (DP-438) |
+| `LOCAL_LLM_URL` | Override for the local KoboldCPP / Strata endpoint (default in `config/global_config.py`); the portal statusline can switch it at runtime |
 | `LOCAL_LLM_PRESETS` | JSON list of `{"label", "url", "progress_url"?}` offered as quick picks by that switch (default in `config/global_config.py`) |
 | `ZAMMAD_URL`, `ZAMMAD_API_KEY` | Enables ZammadClient + Zammad agents |
 | `GMAIL_CREDENTIALS_FILE`, `GMAIL_TOKEN_FILE`, `GMAIL_PROJECT_ID`, `GMAIL_PUBSUB_TOPIC`, `GMAIL_PUBSUB_SUBSCRIPTION_ID` | Gmail connector (unused proof of concept) |
 | `LOCAL_BACKEND_FILE` | Where the portal's local-model backend choice is saved (default `<DATA_DIR>/local_backend.json`) |
 | `STAGR_SERVER_URL`, `STAGR_SERVER_PASSWORD` | Enables the stagr setup-box tools (VM201's opencode server) |
+| `PVE_SSH_BIN` | SSH executable for both node targets (default `ssh`) |
 | `PVE_NET_SSH_HOST`, `PVE_NET_SSH_KEY` | Node and key the sandbox LAN/WAN switches use (defaults in `config/global_config.py`) |
 | `DATA_DIR` | Where all mutable state lives (default `./data`; the container sets `/data`, outside the app tree) |
 | `MEMORY_DATABASE_FILE` | SQLite path (default `<DATA_DIR>/user_memory.db`) |
 | `KOBOLD_DEFAULT_PERSONA` | Persona served when the portal opens with no selection |
-| `DISCORD_DEBUG_CHANNEL` | Debug channel id, excluded from response handling (unset → agents.json `recipients.debug` is the debug channel and is excluded instead, DP-422); when set, also overrides agents.json `recipients.debug` as the destination of the node-artifact drift report |
+| `DISCORD_DEBUG_CHANNEL` | Debug channel id, excluded from response handling (unset → agents.json `recipients.debug` is the debug channel and is excluded instead); when set, also overrides agents.json `recipients.debug` as the destination of the node-artifact drift report |
 | `SEMANTIC_BACKEND`, `HINDSIGHT_URL` | Switch semantic recall to Hindsight (alpha) |
 | `RATE_LIMIT_*` | Per-family RPM/RPD/TPR overrides — see `config/global_config.py` |
 

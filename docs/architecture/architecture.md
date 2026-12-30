@@ -7,13 +7,13 @@ type: reference
 ## Core Data Flow
 
 ```
-Interface (Discord/Gmail/Zammad)
-  -> Discord bot: preprocess_message() for dev commands (sent to threads, not logged)
-  -> ChatSystem.generate_response()
+Interface (Discord, web portal, Zammad agents or optional Gmail proof of concept)
+  -> Discord handles developer commands separately
+  -> ChatSystem.generate_response() or stream_response() -> _orchestrate()
     -> BotLogic.preprocess_message()  -- command detection (set, what, hello, etc.)
     -> RequestBuilder.prepare_request()  -- resolve services, build history, filter tools, append user msg
       -> build_conversation_history()   -- fetch sliding window from DB
-      -> retrieve_memory_block()        -- embed (sliding window + current msg), KNN search,
+      -> retrieve_memory_block()        -- embed (sliding window + current msg), backend recall,
                                            <memory> block prepended to the newest user turn (DP-431)
                                            (skips memories already in sliding window via
                                             exclude_after_interaction_id; respects include_ambient)
@@ -23,7 +23,7 @@ Interface (Discord/Gmail/Zammad)
       -> TextEngine.stream_messages()   -- provider-specific streaming API call
       -> ToolManager.execute_tool()     -- tool execution
       -- yields TokenEvent / ToolCallStartEvent / ToolCallResultEvent / ErrorEvent
-      -- + ToolDeferredEvent per gated write (mid-turn, DP-297 — the loop keeps
+      -- + ToolDeferredEvent per tool call requiring approval (mid-turn, DP-297 — the loop keeps
          running, so one turn can park several and still end on ordinary text)
       -- + internal _ApiPayloadEvent (orchestrator caches), _ToolContextEvent
          (sealed tool span on the error paths), _StepBoundaryEvent (a step's
@@ -189,7 +189,7 @@ Background (MemoryConsolidator, hourly daemon via app.register_task):
 - **DP-200 slice C:** the inline `<tool_call>` text protocol (tags, prompt rendering, extraction, JSON decode) lives in `src/text_tool_protocol.py`; since DP-417 the agy provider is its only user (local models get structured tool calls from the server). `extract_tool_call_blocks(text) -> List[str]` returns every complete block in emission order and is what the complete-response path parses; `strip_tool_call_blocks(text)` removes them, which is how that path separates the prose from the calls.
 
 ### `src/message_handler.py` -- BotLogic
-- Command dispatch: set, what, hello, goodbye, remember, add, delete, detail, dump_last, **dump_history**, help, update_models. (There is no `dump_context` command — that name appeared in both architecture copies and in `user_guide.md` but has never been in the dispatcher; the handler is `_handle_dump_history`, keyed `dump_history`.)
+- Command dispatch: set, what, hello, goodbye, remember, add, delete, detail, dump_last, **dump_history**, help, update_models.
 - Explicit dependencies (DP-202): no ChatSystem reference or import. Rebindable collaborators (`personas`, `visible_personas`, `text_engine`, `tool_manager`, model-catalog get/set) are injected as zero-arg providers; `turn_persistence` (dump caches) and `memory_manager` (trust/untrust) are stable instances. Wired by `ChatSystem.__init__` with closures over `self`; tests use `tests.helpers.make_bot_logic(state)`. Runtime-import rule enforced in `tests/test_module_boundaries.py`.
 - `preprocess_message()` -> returns command result dict or None (passes through to LLM)
 - `set` handlers modify persona state in-memory (model, prompt, tokens, context, temp, tools, memory_mode, etc.)
@@ -371,7 +371,7 @@ Pure helpers for enforcing per-persona `max_context_tokens`. **One callsite toda
 - Does NOT call `log_message` -- no persistence currently
 
 ### `src/interfaces/kobold_engine_adapter.py` -- KoboldEngineAdapter (:5003, `KOBOLD_PORT`+1)
-- FastAPI app served from `KoboldAdapter.start()`; serves the React portal at `GET /derpr` (DP-132+; `/` redirects there), owns the OAI engine path, and serves the backend telemetry routes the portal's status line needs.
+- FastAPI app served from `KoboldEngineAdapter.start()`; serves the React portal at `GET /derpr` (DP-132+; `/` redirects there), owns the OAI engine path, and serves the backend telemetry routes the portal's status line needs.
 - **Taskboard (DP-550)** runs in its own Docker container on CT100. Caddy strips `/tickets` before proxying to `taskboard:8780` over `derpr_default`. The TASKS panel checks `/tickets/api/health` through that route and embeds `/tickets/` when ready. The board handles its own write token. Only `POST /api/v1/taskboard/start` goes through the adapter’s operator gate. It calls `proxmox.taskboard.start_taskboard` via the existing second node key and audits a successful start. The wrapper admits one fixed Docker command. A successful start does not establish readiness, so the panel polls for up to a minute. [Installation](../../services/taskboard/README.md).
 - **uvicorn runs with `http=GuardedH11Protocol` (`interfaces/http_protocol.py`, DP-500).** On a malformed request stock h11 sends a 400 and closes, but Windows' Proactor loop still delivers a read already in flight; stock uvicorn then tries a second 400 on a `MUST_CLOSE` connection and h11's `LocalProtocolError` escapes as an asyncio callback traceback. The subclass drops reads once the transport is closing, and logs the peer address plus the first 40 bytes of the rejected request — uvicorn's own "Invalid HTTP request received." names neither, so it is what identifies the client to fix. `test_stock_protocol_raises_on_read_after_close` pins the upstream bug; when it stops failing, delete the subclass.
 - **Portal small-screen layout (DP-557).** `styles/mobile.css` loads after `theme.css` and overrides it at `max-width: 900px`, or up to 959px when the viewport is at most 480px high (large phones held sideways); `state/useMobile.ts` holds the same breakpoint for the parts CSS cannot do, so the two must change together. `App` derives the `no-chan`/`no-insp` body classes from a transient `drawer` state there and from the persisted `collapsed` pref on desktop, so opening a drawer never writes the pref. `useKeyboardViewport` sizes the app from `window.visualViewport` (`--app-h`) and sets `body.kb-open`, because iOS overlays the keyboard without shrinking any CSS viewport unit. Touch rules key on `hover: none` / `pointer: coarse`, not width.
