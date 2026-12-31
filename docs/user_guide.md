@@ -2747,9 +2747,10 @@ several. Adding never switches a skill on. A skill's id is `<source>/<skill>`, f
 `anthropics-skills/pdf`.
 
 A `SKILL.md` that cannot be used is listed under its source with the reason: no `name` or
-`description`, a name that is not a single word, or a name another skill in the same repository
-already has. A repository with no usable skill is not added. A `SKILL.md` inside another
-skill's folder belongs to that skill and is not listed separately.
+`description`, a name that is not a single word, a name another skill in the same repository
+already has, or a folder whose name is not UTF-8 text. A repository with no usable skill is
+not added. A `SKILL.md` inside another skill's folder belongs to that skill and is not listed
+separately.
 
 **Updating.** A repository stays at the commit that was installed, which the tab shows.
 **update** fetches the newest commit of the same branch. derpr never updates on its own,
@@ -2757,7 +2758,8 @@ because new skill text is new instructions for your personas.
 
 **Removing.** Removing a repository removes all its skills; uploaded skills are removed one
 at a time. Personas keep the ids they had, listed under **not in the library**, and get the
-skills back if you add the same source again.
+skills back if you add the same source again. A different repository never gets the ids of a
+removed one, so it cannot end up switched on that way.
 
 ### Choosing a persona's skills
 

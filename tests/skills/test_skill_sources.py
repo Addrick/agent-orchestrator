@@ -5,7 +5,7 @@ import pytest
 
 from src.skills.errors import SkillError
 from src.skills.skill_md import parse_skill_md
-from src.skills.source import parse_git_source
+from src.skills.source import GitSource, parse_git_source, split_at_ref
 from tests.skills.fake_remotes import skill_md
 
 
@@ -63,6 +63,18 @@ def test_source_id_is_readable_and_a_single_word(text, source_id):
     assert parse_git_source(text).suggested_id == source_id
 
 
+@pytest.mark.parametrize("names,ref,subdir", [
+    ({"main", "feature/x"}, "feature/x", "skills/pdf"),
+    ({"feature"}, "feature", "x/skills/pdf"),
+    ({"feature/x/skills/pdf"}, "feature/x/skills/pdf", None),
+    ({"main"}, "feature", "x/skills/pdf"),  # no such name: left as read
+    (set(), "feature", "x/skills/pdf"),
+])
+def test_the_branch_in_a_link_is_the_one_that_exists(names, ref, subdir):
+    link = parse_git_source("https://github.com/acme/skills/tree/feature/x/skills/pdf")
+    assert split_at_ref(link, names) == GitSource("https://github.com/acme/skills", ref, subdir)
+
+
 # -- SKILL.md ----------------------------------------------------------------
 
 def test_parse_skill_md():
@@ -80,6 +92,37 @@ def test_description_with_a_colon_is_not_an_error():
     """Invalid YAML, but common in published skills."""
     meta = parse_skill_md(skill_md("pdf", "Use when: the user has a PDF: any kind"))
     assert meta.description == "Use when: the user has a PDF: any kind"
+
+
+@pytest.mark.parametrize("name,description,expected", [
+    ("pdf", "Use when: the user\n  has a PDF: any kind", "Use when: the user has a PDF: any kind"),
+    ('"pdf"', "Use when: always", "Use when: always"),
+    # the invalid line is another field
+    ("pdf", ">-\n  Work with\n\n  PDFs.\nargument-hint: [a] [b]", "Work with PDFs."),
+    ("pdf", '"Work with PDFs."\nargument-hint: [a] [b]', "Work with PDFs."),
+])
+def test_invalid_yaml_is_still_read_in_full(name, description, expected):
+    meta = parse_skill_md(skill_md(name, description))
+    assert (meta.name, meta.description) == ("pdf", expected)
+
+
+@pytest.mark.parametrize("line", [
+    "x: !!bool maybe", "x: !!timestamp never", "x: !!int ''", "x: 2026-99-99", 'x: "\\UFFFFFFFF"',
+    "x: 0x" + "f" * 5000,
+])
+def test_a_field_we_do_not_read_cannot_break_a_skill(line):
+    assert parse_skill_md(skill_md("pdf", f"Work with PDFs.\n{line}")).description == "Work with PDFs."
+
+
+def test_values_stay_as_written():
+    meta = parse_skill_md(skill_md("1.10", "2026"))
+    assert (meta.name, meta.description) == ("1.10", "2026")
+
+
+def test_half_a_character_is_replaced():
+    """It cannot be encoded, so it would break every reply that holds it."""
+    assert parse_skill_md(skill_md("pdf", '"\\ud83d PDFs"')).description == "\ufffd PDFs"
+    assert parse_skill_md(skill_md("pdf", '"\\ud83d\\udcc4 PDFs"')).description == "\U0001f4c4 PDFs"
 
 
 def test_name_defaults_to_the_folder():

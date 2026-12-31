@@ -14,6 +14,11 @@ from src.skills.errors import SkillError
 # One word, because `set skills` takes a list separated by spaces.
 _VALID_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _FRONT_MATTER = re.compile(r"---[ \t]*\n(.*?\n)---[ \t]*(?:\n|\Z)(.*)", re.DOTALL)
+# A field we read, with the indented or empty lines its value runs on over.
+_FIELD = re.compile(r"^(name|description):(.*(?:\n(?:[ \t]+.*|(?=\n)))*)", re.MULTILINE)
+
+# Beside its own: an escape for a character that does not exist, and deep nesting.
+_YAML_ERRORS = (yaml.YAMLError, ValueError, OverflowError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -45,20 +50,38 @@ def parse_skill_md(text: str, folder: Optional[str] = None) -> SkillMd:
 
 def _front_matter(block: str) -> Dict[str, Any]:
     try:
-        fields = yaml.safe_load(block)
-    except (yaml.YAMLError, ValueError, RecursionError):
+        fields = _yaml(block)
+    except _YAML_ERRORS:
         # Published skills often have an unquoted ': ' in the description,
-        # which is not valid YAML. Read such a block line by line. (ValueError:
-        # an impossible date in a field we do not even use.)
-        fields = dict(re.findall(r"^(name|description):[ \t]*(.*)$", block, re.MULTILINE))
+        # which is not valid YAML. Read the two fields one at a time then.
+        fields = {key: _field(raw) for key, raw in _FIELD.findall(block)}
     if not isinstance(fields, dict):
         raise SkillError("the front matter is not a list of 'key: value' lines")
     return fields
 
 
+def _yaml(text: str) -> Any:
+    # BaseLoader leaves every value a string. Converting them is no use here
+    # (a name `1.10` would become 1.1), and it fails with all kinds of errors
+    # on a bad date, number or tag, even in a field we do not read.
+    return yaml.load(text, Loader=yaml.BaseLoader)
+
+
+def _field(raw: str) -> str:
+    """One field's value: YAML if it is a quoted or folded string, else as written."""
+    try:
+        value = _yaml(raw)
+    except _YAML_ERRORS:
+        return raw
+    return value if isinstance(value, str) else raw
+
+
 def _one_line(value: Any) -> str:
     # Only plain values: YAML aliases can build a small list that prints as
     # gigabytes.
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+    if not isinstance(value, str):
         return ""
-    return " ".join(str(value).split())
+    # An escape in the YAML can leave half a character (a lone surrogate),
+    # which cannot be sent to the portal or to a model.
+    text = value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return " ".join(text.split())

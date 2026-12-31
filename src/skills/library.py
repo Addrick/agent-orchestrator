@@ -1,7 +1,8 @@
 # src/skills/library.py
 """The installed skills, on disk under `SKILLS_DIR`.
 
-    skills.json            where each source came from, and its skills
+    skills.json            where each source came from, and its skills; and
+                           which source each id of a removed one belonged to
     installed/<folder>/    the skill folders of one source at one commit
 
 `skills.json` is what counts. An install or update writes a new folder first
@@ -26,12 +27,12 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from config import global_config
 from src.skills.errors import SkillError, SkillNotFound
 from src.skills.skill_md import SkillMd, parse_skill_md
-from src.skills.source import GitSource, parse_git_source
+from src.skills.source import GitSource, parse_git_source, split_at_ref
 from src.utils.atomic_json import write_json_atomic
 from src.utils.git_support import GitError, github_auth_args, run_git
 
@@ -79,7 +80,7 @@ def get_library() -> "SkillLibrary":
 
 class SkillLibrary:
     def __init__(self, root: Path) -> None:
-        self.root = Path(root)
+        self.root = Path(root).absolute()  # `cc-*` gets these paths, and runs in another folder
         self._installed = self.root / "installed"
         self._list_file = self.root / "skills.json"
 
@@ -138,14 +139,14 @@ class SkillLibrary:
 
     def add_git(self, address: str) -> SkillSource:
         """Install every skill in a git repository."""
-        git = parse_git_source(address)
+        git = _resolve_link(parse_git_source(address))
         with _change_lock:
-            entries = self._load()
+            entries, removed = self._load(), self._load_removed()
             for source_id, entry in entries.items():
                 if entry["kind"] == "git" and _same_source(_git_source(entry), git):
                     raise SkillError(f"This source is already in the library as '{source_id}'. "
                                      "Use update to fetch its newest version.")
-            source_id = _unused_id(git.suggested_id, entries)
+            source_id = _id_for(git, entries, removed)
             now = _now()
             with self._fetched(git) as (commit, checkout):
                 entries[source_id] = {
@@ -153,7 +154,8 @@ class SkillLibrary:
                     "added_at": now, "updated_at": now,
                     **self._install(source_id, git, commit, checkout),
                 }
-            self._save(entries)
+            removed.pop(source_id, None)
+            self._save(entries, removed)
             return self._source(source_id, entries[source_id])
 
     def update(self, source_id: str) -> Tuple[SkillSource, bool]:
@@ -173,12 +175,15 @@ class SkillLibrary:
             return self._source(source_id, entries[source_id]), True
 
     def remove(self, source_id: str) -> None:
-        """Remove a repository and all its skills."""
+        """Remove a repository and all its skills. Its id stays reserved for
+        it: personas keep the skill ids they had, so another repository that
+        got the id would have its skills switched on by nobody."""
         with _change_lock:
-            entries = self._load()
-            self._git_entry(entries, source_id)
+            entries, removed = self._load(), self._load_removed()
+            entry = self._git_entry(entries, source_id)
+            removed[source_id] = {key: entry[key] for key in ("url", "ref", "subdir")}
             del entries[source_id]
-            self._save(entries)
+            self._save(entries, removed)
 
     def add_upload(self, data: bytes) -> Skill:
         """Install a single SKILL.md, replacing an uploaded skill of that name."""
@@ -228,7 +233,7 @@ class SkillLibrary:
         base = checkout / git.subdir if git.subdir else checkout
         if not base.is_dir():
             raise SkillError(f"The repository has no folder '{git.subdir}'.")
-        found, problems = _discover(base, root_name=git.name)
+        found, problems = _discover(base, root_name=git.name, whole_repo=git.subdir is None)
         if not found:
             reasons = f" ({'; '.join(problems)})" if problems else ""
             raise SkillError(f"No usable {SKILL_FILE} found in {git.url}{reasons}.")
@@ -256,13 +261,33 @@ class SkillLibrary:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            raise SkillError(f"{self._list_file} cannot be read ({e!r}). Repair the file, or delete "
-                             "it to start with an empty library.") from e
+            raise self._damaged(e) from e
 
-    def _save(self, entries: Dict[str, Dict[str, Any]]) -> None:
-        """Write the list, then delete the folders it no longer names."""
+    def _load_removed(self) -> Dict[str, Dict[str, Any]]:
+        """The address of each removed source, by the id it had."""
+        try:
+            data = json.loads(self._list_file.read_text(encoding="utf-8"))
+            removed = dict(data.get("removed") or {})
+            for entry in removed.values():
+                _git_source(entry)
+            return removed
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            raise self._damaged(e) from e
+
+    def _damaged(self, e: Exception) -> SkillError:
+        return SkillError(f"{self._list_file} cannot be read ({e!r}). Repair the file, or delete "
+                          "it to start with an empty library.")
+
+    def _save(self, entries: Dict[str, Dict[str, Any]],
+              removed: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
+        """Write the list, then delete the folders it no longer names.
+        `removed` None = as it is in the file."""
+        if removed is None:
+            removed = self._load_removed()
         with _reported():
-            write_json_atomic(self._list_file, {"sources": entries}, indent=2)
+            write_json_atomic(self._list_file, {"sources": entries, "removed": removed}, indent=2)
         used = {Path(s["path"]).parts[0] for entry in entries.values() for s in entry["skills"]}
         for folder in self._installed.iterdir() if self._installed.is_dir() else ():
             if folder.name not in used:
@@ -312,21 +337,40 @@ def _reported() -> Iterator[None]:
         raise SkillError(f"The skill library could not be written: {e}") from e
 
 
-def _checkout(git: GitSource, into: Path) -> str:
-    """Fetch one commit of `git` into the empty folder `into`. Returns its id.
-
-    A fetch rather than a clone, because `clone --branch` cannot take a commit
-    id. Only https may be used, redirects included. Symlinks come out as small
-    text files, so no file in a repository can point outside it.
-    """
+def _git(cwd: str, *args: str) -> str:
+    """Run git for a repository we do not trust. Only https may be used,
+    redirects included. Symlinks come out as small text files, so no file in a
+    repository can point outside it."""
     options = [
         "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
         "-c", "core.symlinks=false", *github_auth_args(),
     ]
     env = {"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+    return run_git([*options, *args], cwd=cwd, env=env, timeout=GIT_STEP_TIMEOUT_SECONDS)
 
+
+def _resolve_link(git: GitSource) -> GitSource:
+    """Ask the repository where the branch ends in a link to a folder. When it
+    cannot be asked, the fetch that follows says why."""
+    if git.ref is None or git.subdir is None:
+        return git
+    try:
+        listed = _git(tempfile.gettempdir(), "ls-remote", "--heads", "--tags", "--", git.url)
+    except (GitError, UnicodeDecodeError):  # the second: a name that is not UTF-8
+        return git
+    # "<commit>\trefs/heads/<name>"
+    names: Set[str] = {line.split("/", 2)[2] for line in listed.splitlines() if line.count("/") >= 2}
+    return split_at_ref(git, names)
+
+
+def _checkout(git: GitSource, into: Path) -> str:
+    """Fetch one commit of `git` into the empty folder `into`. Returns its id.
+
+    A fetch rather than a clone, because `clone --branch` cannot take a commit
+    id.
+    """
     def run(*args: str) -> str:
-        return run_git([*options, *args], cwd=str(into), env=env, timeout=GIT_STEP_TIMEOUT_SECONDS)
+        return _git(str(into), *args)
 
     try:
         run("init", "-q")
@@ -344,16 +388,17 @@ def _checkout(git: GitSource, into: Path) -> str:
         raise SkillError(f"Could not fetch {git.url}{at}: {reason}") from e
 
 
-def _discover(base: Path, root_name: str) -> Tuple[List[Tuple[str, SkillMd]], List[str]]:
+def _discover(base: Path, root_name: str,
+              whole_repo: bool) -> Tuple[List[Tuple[str, SkillMd]], List[str]]:
     """Every usable skill under `base` as (folder, SKILL.md), and what was
     wrong with the others. A SKILL.md inside a skill's folder is part of that
-    skill; one at the top does not claim the whole repository that way."""
+    skill; one at the top does not claim a whole repository that way."""
     folders: List[Path] = []
     for current, dirs, files in os.walk(base):
         dirs[:] = [d for d in dirs if d != ".git"]
         if SKILL_FILE in files:
             folders.append(Path(current).relative_to(base))
-            if Path(current) != base:
+            if Path(current) != base or not whole_repo:
                 dirs.clear()
     # Repositories repeat skills under .claude/ and the like: the visible one wins.
     folders.sort(key=lambda f: (any(p.startswith(".") for p in f.parts), len(f.parts), f.as_posix()))
@@ -361,7 +406,13 @@ def _discover(base: Path, root_name: str) -> Tuple[List[Tuple[str, SkillMd]], Li
     found: Dict[str, Tuple[str, SkillMd]] = {}
     problems: List[str] = []
     for folder in folders:
-        where = (folder / SKILL_FILE).as_posix()
+        path = (folder / SKILL_FILE).as_posix()
+        # Bytes that are not UTF-8 become half characters, which cannot be sent
+        # to the portal, or to Claude Code as a path.
+        where = path.encode("utf-8", "replace").decode("utf-8")
+        if where != path:
+            problems.append(f"{where}: the name of its folder is not UTF-8 text")
+            continue
         try:
             with open(base / folder / SKILL_FILE, "rb") as f:
                 meta = _parse_file(f.read(MAX_SKILL_MD_BYTES + 1), folder.name or root_name)
@@ -397,7 +448,7 @@ def _copy_skills(base: Path, folders: List[str], to: Path) -> None:
         for path in _files(base / folder):
             target = to / path.relative_to(base)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
+            shutil.copy(path, target)  # with its mode: a script stays executable
 
 
 def _files(folder: Path) -> Iterator[Path]:
@@ -432,8 +483,14 @@ def _same_source(a: GitSource, b: GitSource) -> bool:
     return key(a) == key(b)
 
 
-def _unused_id(wanted: str, entries: Dict[str, Dict[str, Any]]) -> str:
-    taken = {*entries, UPLOADS}
+def _id_for(git: GitSource, entries: Dict[str, Dict[str, Any]],
+            removed: Dict[str, Dict[str, Any]]) -> str:
+    """The id `git` had before it was removed, or else one no source has had."""
+    for source_id, entry in removed.items():
+        if source_id not in entries and _same_source(_git_source(entry), git):
+            return source_id
+    taken = {*entries, *removed, UPLOADS}
+    wanted = git.suggested_id
     candidate, n = wanted, 2
     while candidate in taken:
         candidate, n = f"{wanted}-{n}", n + 1

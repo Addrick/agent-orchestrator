@@ -7,8 +7,8 @@ git, which also understands local paths and transports that run a command
 """
 
 import re
-from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from dataclasses import dataclass, replace
+from typing import Collection, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 from src.skills.errors import SkillError
@@ -59,6 +59,20 @@ def parse_git_source(text: str) -> GitSource:
     if any(p in (".", "..") or "\x00" in p or "/" in p for p in subdir):
         raise SkillError("The folder in the link is not valid.")
     return GitSource(url=f"https://{netloc}/{'/'.join(repo)}", ref=ref, subdir="/".join(subdir) or None)
+
+
+def split_at_ref(git: GitSource, names: Collection[str]) -> GitSource:
+    """`git` with its ref and folder split where the repository's branch and
+    tag `names` say. A link does not: in `tree/feature/x/pdf` the branch can be
+    `feature` or `feature/x`. Unchanged when no name fits (a commit id)."""
+    if git.ref is None or git.subdir is None:
+        return git
+    parts = [git.ref, *git.subdir.split("/")]
+    for end in range(1, len(parts) + 1):
+        ref = "/".join(parts[:end])
+        if ref in names and _REF.fullmatch(ref):
+            return replace(git, ref=ref, subdir="/".join(parts[end:]) or None)
+    return git
 
 
 def _split_url(text: str) -> Tuple[str, str, List[str]]:

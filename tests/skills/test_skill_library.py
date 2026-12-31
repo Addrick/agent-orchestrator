@@ -2,7 +2,10 @@
 """Installing, updating, removing and reading skills (docs/user_guide.md, "Skills")."""
 
 import json
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -67,6 +70,57 @@ def test_a_skill_md_inside_a_skill_belongs_to_it(library, remotes, files):
     source = library.add_git("acme/skills")
     assert [s.name for s in source.skills] == ["notes", "pdf"]
     assert "template/SKILL.md" in library.read("acme-skills/pdf")["files"]
+
+
+def test_a_skill_md_inside_a_linked_skill_belongs_to_it(library, remotes, files):
+    remotes.repo(SKILLS, {**files, "skills/pdf/template/SKILL.md": skill_md("example")})
+    source = library.add_git("https://github.com/acme/skills/tree/main/skills/pdf")
+    assert [s.name for s in source.skills] == ["pdf"]
+    assert "template/SKILL.md" in library.read("acme-skills-pdf/pdf")["files"]
+
+
+def test_a_script_stays_executable(library, remotes, files):
+    """A `cc-*` persona runs it from the installed folder."""
+    repo = remotes.repo(SKILLS, {**files, "skills/pdf/run.sh": "#!/bin/sh\n"})
+    (repo.path / "skills/pdf/run.sh").chmod(0o755)
+    repo.commit({})
+    library.add_git("acme/skills")
+    folder = library.skills()["acme-skills/pdf"].path
+    assert os.access(folder / "run.sh", os.X_OK)
+    assert not os.access(folder / "SKILL.md", os.X_OK)
+
+
+def test_a_link_to_a_branch_with_a_slash(library, remotes, files):
+    repo = remotes.repo(SKILLS, files)
+    repo.git("branch", "feature/x")
+    source = library.add_git("https://github.com/acme/skills/tree/feature/x/skills/pdf")
+    assert (source.ref, source.subdir) == ("feature/x", "skills/pdf")
+    assert [s.id for s in source.skills] == ["acme-skills-pdf/pdf"]
+    assert library.update(source.id) == (source, False)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the file system refuses such a name")
+def test_a_link_works_beside_a_tag_that_is_not_utf8(library, remotes, files):
+    repo = remotes.repo(SKILLS, files)
+    subprocess.run([b"git", b"tag", b"caf\xe9"], cwd=repo.path, check=True)
+    source = library.add_git("https://github.com/acme/skills/tree/main/skills/pdf")
+    assert (source.ref, source.subdir) == ("main", "skills/pdf")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the file system refuses such a name")
+@pytest.mark.parametrize("text", [skill_md("cafe"), "no front matter"])
+def test_a_skill_in_a_folder_that_is_not_utf8_is_a_problem(library, remotes, files, text):
+    """Its path could be sent neither to the portal nor to Claude Code."""
+    repo = remotes.repo(SKILLS, files)
+    folder = os.fsencode(repo.path / "skills") + b"/caf\xe9"
+    os.mkdir(folder)
+    with open(folder + b"/SKILL.md", "w", encoding="utf-8") as f:
+        f.write(text)
+    repo.commit({})
+    source = library.add_git("acme/skills")
+    assert [s.name for s in source.skills] == ["notes", "pdf"]
+    [problem] = source.problems
+    assert problem.encode("utf-8") == b"skills/caf?/SKILL.md: the name of its folder is not UTF-8 text"
 
 
 def test_a_folder_link_adds_only_that_folder(library, remotes, files):
@@ -291,6 +345,36 @@ def test_adding_a_removed_source_again_gives_the_same_ids(library, remotes, file
     assert [s.id for s in library.add_git("acme/skills").skills] == ids
 
 
+def test_another_repository_does_not_get_a_removed_ones_id(library, remotes, files):
+    """Personas keep the ids: its skills would be on with nobody switching them on."""
+    remotes.repo(SKILLS, files)
+    remotes.repo("gitlab.com/acme/skills", files)
+    library.add_git("acme/skills")
+    library.remove("acme-skills")
+    library.add_upload(skill_md("a").encode())  # another change keeps the record
+    assert library.add_git("https://gitlab.com/acme/skills").id == "acme-skills-2"
+    assert library.add_git("acme/skills").id == "acme-skills"
+
+
+def test_a_source_with_a_numbered_id_gets_it_back(library, remotes, files):
+    remotes.repo(SKILLS, files)
+    remotes.repo("gitlab.com/acme/skills", files)
+    library.add_git("acme/skills")
+    library.add_git("https://gitlab.com/acme/skills")
+    library.remove("acme-skills")
+    library.remove("acme-skills-2")
+    assert library.add_git("https://gitlab.com/acme/skills").id == "acme-skills-2"
+
+
+def test_a_list_saved_without_removed_sources_loads(installed):
+    manifest = installed.root / "skills.json"
+    data = json.loads(manifest.read_text())
+    del data["removed"]
+    manifest.write_text(json.dumps(data))
+    installed.remove("acme-skills")
+    assert installed.sources() == []
+
+
 @pytest.mark.parametrize("call", [
     lambda lib: lib.update("nope"), lambda lib: lib.remove("nope"),
     lambda lib: lib.remove_upload("nope"), lambda lib: lib.read("nope/x"),
@@ -462,6 +546,13 @@ def test_leftovers_of_an_interrupted_install_are_cleaned_up(installed):
 def test_the_saved_list_is_plain_json(installed):
     data = json.loads((installed.root / "skills.json").read_text())
     assert data["sources"]["acme-skills"]["url"] == "https://github.com/acme/skills"
+
+
+def test_skill_paths_are_absolute(tmp_path, monkeypatch):
+    """`cc-*` reads them from another working folder."""
+    monkeypatch.chdir(tmp_path)
+    skill = SkillLibrary(Path("skills")).add_upload(skill_md("a").encode())
+    assert skill.path.is_absolute()
 
 
 def test_get_library_follows_the_configured_folder(library, tmp_path):

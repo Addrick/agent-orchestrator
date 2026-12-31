@@ -143,6 +143,11 @@ def test_a_bad_upload_is_400(client, monkeypatch):
     assert r.status_code == 400 and "too large" in r.json()["error"]
 
 
+def test_half_a_character_in_a_description_does_not_break_the_list(client):
+    assert upload(client, skill_md("tone", '"\\ud83d House style"')).status_code == 201
+    assert client.get("/api/v1/skills").status_code == 200
+
+
 def test_changes_are_audited(client, repo):
     add(client)
     client.post(f"{SOURCES}/acme-skills/update", headers=AUTH)
