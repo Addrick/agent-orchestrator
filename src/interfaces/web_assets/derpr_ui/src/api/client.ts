@@ -11,6 +11,7 @@
 import {
   MOCK_PERSONA,
   MOCK_TOOLS,
+  MOCK_SKILLS,
   MOCK_CHANNELS,
   MOCK_LTM_BLOCK,
   MOCK_TRANSCRIPT,
@@ -28,6 +29,8 @@ import type {
   Chunk,
   TranscriptResponse,
   ToolsCatalog,
+  Skill,
+  SkillSource,
   LtmBlockResponse,
   PatchPersonaResult,
   CreatePersonaResult,
@@ -766,6 +769,52 @@ export async function startTaskboard(): Promise<void> {
   } finally {
     d.done()
   }
+}
+
+// DP-567 — the skill library. The read is open; changes are control plane
+// (operator token) and fail with the server's own explanation.
+export function getSkills(): Promise<SkillSource[]> {
+  return liveOr(
+    async () => (await getJSON<{ sources: SkillSource[] }>('/api/v1/skills')).sources,
+    () => MOCK_SKILLS,
+  )
+}
+
+async function skillWrite<T>(method: string, path: string, body?: FormData | { url: string }): Promise<T> {
+  const json = body !== undefined && !(body instanceof FormData)
+  const r = await fetch(`${BASE}/api/v1/skills/${path}`, {
+    method,
+    headers: withAuth(json ? { 'Content-Type': 'application/json' } : {}),
+    body: json ? JSON.stringify(body) : (body as FormData | undefined),
+  })
+  const j = (await r.json().catch(() => ({}))) as T & { error?: string }
+  if (r.status === 401) throw new Error('Set your derpr operator token to change the skill library.')
+  if (!r.ok) throw new Error(j.error || `skills → ${r.status}`)
+  return j
+}
+
+const skillSourcePath = (id: string) => `sources/${encodeURIComponent(id)}`
+
+export async function addSkillSource(url: string): Promise<SkillSource> {
+  return (await skillWrite<{ source: SkillSource }>('POST', 'sources', { url })).source
+}
+
+export function updateSkillSource(id: string): Promise<{ source: SkillSource; changed: boolean }> {
+  return skillWrite('POST', `${skillSourcePath(id)}/update`)
+}
+
+export async function removeSkillSource(id: string): Promise<void> {
+  await skillWrite('DELETE', skillSourcePath(id))
+}
+
+export async function uploadSkill(file: File): Promise<Skill> {
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+  return (await skillWrite<{ skill: Skill }>('POST', 'upload', fd)).skill
+}
+
+export async function removeUploadedSkill(name: string): Promise<void> {
+  await skillWrite('DELETE', `uploads/${encodeURIComponent(name)}`)
 }
 
 // DP-438 — the local model server switch. Reads are open; the three writes are

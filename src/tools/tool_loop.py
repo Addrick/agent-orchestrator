@@ -35,6 +35,7 @@ from src.generation_events import (
     format_internal_error,
 )
 from src.persona import Persona
+from src.skills.delivery import skills_block
 from src.tool_policy import ToolPolicy, callable_tool_names, default_tool_state
 from src.tools.definitions import (
     get_tool_capabilities, is_irreversible, get_tool_definition, is_write_tool
@@ -880,8 +881,9 @@ def _log_turn_call_tally(
 def build_wire_messages(
     persona: Persona, conversation_history: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Prepend the persona system prompt to the conversation history to form
-    the exact message array sent to the provider.
+    """Prepend the persona system prompt, with the list of its skills (DP-567)
+    at the end, to the conversation history to form the exact message array
+    sent to the provider.
 
     Single source of truth for the system-prompt prepend: both the live tool
     loop's first iteration (`ToolLoop.run`) and the `/assemble` dry-run
@@ -892,7 +894,13 @@ def build_wire_messages(
     # token 0 changed the prefix every minute and defeated a local server's
     # prompt cache. The current time rides on the newest user turn instead
     # (`RequestBuilder`, `prompt_stamp`).
-    return [{"role": "system", "content": persona.get_prompt()}] + list(conversation_history)
+    # The skill list keeps to the same rule: it changes only when the persona's
+    # skills or the library do.
+    system = persona.get_prompt()
+    skills = skills_block(persona.get_skills(), persona.get_model_name())
+    if skills:
+        system = f"{system}\n\n{skills}" if system else skills
+    return [{"role": "system", "content": system}] + list(conversation_history)
 
 
 def runaway_guard_for(max_tool_calls: int) -> int:

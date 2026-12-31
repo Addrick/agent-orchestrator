@@ -934,6 +934,10 @@ MCP_CONNECT_TIMEOUT = float(os.environ.get("MCP_CONNECT_TIMEOUT", "30"))
 MCP_CALL_TIMEOUT = float(os.environ.get("MCP_CALL_TIMEOUT", "120"))
 MCP_RECONNECT_INTERVAL = float(os.environ.get("MCP_RECONNECT_INTERVAL", "60"))
 
+# The skill library (DP-567): installed skill folders and the list of where
+# they came from (`skills.json`). Written by the portal's Skills tab.
+SKILLS_DIR = Path(os.environ.get("SKILLS_DIR", str(DATA_DIR / "skills")))
+
 # Models
 EMBEDDING_MODEL = 'gemini-embedding-001'
 EMBEDDING_DIMENSION = 3072

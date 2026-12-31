@@ -91,6 +91,7 @@ class Persona:
             ltm_max_items: Optional[int] = None,
             ltm_max_tokens: Optional[int] = None,
             ltm_budget: Optional[str] = None,
+            skills: Optional[List[str]] = None,
             tool_definitions: Optional[Iterable[Dict[str, Any]]] = None,
     ) -> None:
         self._name: str = persona_name
@@ -133,6 +134,7 @@ class Persona:
 
         self._display_name_in_chat: bool = display_name_in_chat
         self._service_bindings: List[str] = service_bindings if service_bindings is not None else []
+        self._skills: List[str] = self._load_skills(skills)
         self._include_ambient_memory: bool = include_ambient_memory
         self._thinking_level: Optional[str] = thinking_level
         self._long_term_memory: bool = long_term_memory
@@ -911,6 +913,32 @@ class Persona:
             f"Persona '{self._name}' origin_allowlist set to "
             f"{self._origin_allowlist or 'unrestricted'}.")
         return list(self._origin_allowlist)
+
+    def _load_skills(self, raw: Any) -> List[str]:
+        """The skill ids in a save file. A malformed value (the file can be
+        edited by hand) is dropped with a warning: it must not stop the load."""
+        if raw is None:
+            return []
+        entries = raw if isinstance(raw, list) else []
+        ids = [e for e in entries if isinstance(e, str)]
+        if not isinstance(raw, list) or len(ids) != len(entries):
+            logger.warning(f"Persona '{self._name}': ignoring malformed skills in {raw!r}.")
+        return self._clean_skills(ids)
+
+    @staticmethod
+    def _clean_skills(ids: Iterable[str]) -> List[str]:
+        return list(dict.fromkeys(i.strip() for i in ids if i.strip()))
+
+    def get_skills(self) -> List[str]:
+        """Ids of the library skills switched on for this persona (DP-567).
+        Can name a skill that is not installed (any more)."""
+        return list(self._skills)
+
+    def set_skills(self, skill_ids: List[str]) -> None:
+        """Replace the persona's skills. Whether an id exists is the caller's
+        check (`src/persona_fields.py`): the library is not known here."""
+        self._skills = self._clean_skills(skill_ids)
+        logger.info(f"Persona '{self._name}' skills set to {self._skills}.")
 
     def set_service_bindings(self, bindings: List[str]) -> None:
         """Sets the list of service integrations this persona is bound to."""

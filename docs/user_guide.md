@@ -146,6 +146,8 @@ Continue works **only with `model local` served by KoboldCPP**, on messages **wi
 
 **Bulk tool toggles (DP-231, DP-497):** the Inspector's **Tools** tab has a *set all tools* row (off · on · allow · ask) that flips every tool at once, plus the same four buttons in each service-group header — useful when configuring a freshly created persona that should start with most tools on (or off). **on** enables each tool at its default: reads **allow**, writes **ask** (see [Allow vs ask](#allow-vs-ask)). Setting an irreversible tool to **allow**, one at a time or in bulk, first asks you to confirm and names the irreversible tools. Changes still save through the same `set tool_policy` path that revalidates the security composition. Service groups start **collapsed** on load (DP-430) — click a group header to expand it; the header still shows its tool count and how many are allowed/ask.
 
+**Skills tab (DP-567):** next to **Tools**, the Inspector's **Skills** tab lists the skill library grouped by where each skill came from, with an on/off switch per skill, on/off for a whole source, and **Add skill**, **update** and **remove**. See [Skills](#skills).
+
 **Channel rail (DP-136 6b):** the left rail lists every channel the active persona has history in, grouped by originating interface (Web UI / Discord / Zammad / Gmail). Clicking a channel re-scopes the transcript and the next submit to it. **`+ new`** points the view at a fresh `web_ui_*` tag; no row exists until the first submit, which materializes the channel in the DB (and the rail).
 
 **Timestamps (DP-526):** each message's header shows when it was saved — the time alone for today, `Mon 14:05` within the last week, the date otherwise; hover it for the full date and time. Each channel in the rail shows when its last message was saved beside its message count. Times are in your browser's time zone. A message still streaming, or a parked write awaiting approval, has no time until it is saved. Display only: the timestamps are not added to what the model reads (user turns already carry their own `[Wed 2026-10-15 14:05]` prompt stamp, DP-431, unchanged).
@@ -378,6 +380,7 @@ back with `what origin_allowlist`; clear it with `set origin_allowlist none`.
 | `tools` | All available tools with enabled/disabled status |
 | `memory_mode` | History retrieval scope |
 | `service_bindings` | Bound external services |
+| `skills` | The skill library, and which skills this persona has on (see [Skills](#skills)) |
 | `max_context_tokens` | Total context budget (prompt + reserved response, kobold-style) |
 | `max_tool_calls` | Tool-call budget per request, and whether it is the persona's own or the global default |
 | `ltm_max_items` / `ltm_max_tokens` / `ltm_budget` | Long-term-memory recall settings (DP-491), and whether each is the persona's own or the default |
@@ -403,6 +406,7 @@ back with `what origin_allowlist`; clear it with `set origin_allowlist none`.
 | `explicit_overrides <spec>` | Override names, JSON list, or `none` | **Privileged (DP-277):** the only way to suppress a tool-composition security rule. Audit-logged; not settable via `set tool_policy` or the persona API. See [Tool Security](#tool-security). |
 | `memory_mode <mode>` | See Memory Modes below | History retrieval scope |
 | `service_bindings <list\|none>` | Comma-separated service names | e.g., `set service_bindings zammad,agents` |
+| `skills <id ...\|none>` | Skill ids from the library, separated by spaces or commas | Replaces the list, e.g. `set skills anthropics-skills/pdf`. See [Skills](#skills). |
 | `max_tool_calls <integer\|none>` | 1 or more, or `none` | **DP-428.** Per-persona override of the tool-call budget (`MAX_TOOL_CALLS`, 15): how many tool calls one request may execute before the persona has to answer. `none` (or a non-number) clears it back to the global default, so a later change to the default still reaches this persona. The runaway guard on LLM round trips moves with it — it stays 10 above the budget, as at the defaults (15 → 25) — so raising the budget never lets the guard cut a turn short. There is no upper limit (DP-513 removed the old 100 cap). From the portal, an invalid value is refused and the current one kept, as for the `ltm_*` settings. Also on `GET/PATCH /api/v1/persona/{name}` as `max_tool_calls` (`null` = default). |
 | `max_context_tokens <integer>` | Integer >= 100 | Total context budget — prompt + reserved response (same semantic as KoboldCPP's `max_context_length`). Effective prompt prune budget = this minus `tokens`. Oldest non-system messages drop until prompt fits; system messages and the latest user message are always preserved. Default 256000. Counted in real tokens once the model has replied once: derpr corrects its own estimate with the prompt size the server reports (DP-565). Lower it for a model served with a smaller context. |
 | `chat_template <name>` | An instruct-preset name | **Only the thinking switch is used now (DP-417).** The local model server applies the model's own chat template (a KoboldCPP server must run with `--jinja --jinja_tools` — see [Local model server](#local-model-server-requirements)), so a preset no longer changes the prompt format. Its one remaining effect: the `*-nothink` presets (`chatml-nothink`, `gemma4-nothink`, `gemma4-e-nothink`) turn thinking off, `gemma4-think` turns it on, and every other preset (`chatml`, `alpaca`, `llama3`, …) leaves the server's default (Qwen thinks by default). `thinking_level` overrides it. Unknown names are still rejected and existing values stay valid. `GET /api/v1/chat_templates` lists the names, and the persona editor renders them as a dropdown. Only affects `model local`. |
@@ -416,7 +420,7 @@ back with `what origin_allowlist`; clear it with `set origin_allowlist none`.
 | `ingest_bank <name>` | Bank name | Hindsight bank the `ingest_path` tool targets for this persona when the tool call omits `bank`. |
 | `<provider>.<key> <value>` | Any provider id + scalar value | Fallback dotted-path setter for provider-specific knobs that have no first-class command (e.g. `set kobold.mirostat 2`, `set kobold.rep_pen 1.15`). Stored in `params.provider_extras[<provider>][<key>]`. Value is coerced to int / float / bool when possible, otherwise kept as a string. Use `set <provider>.<key> none` (or `null`/`clear`) to remove the key. Mirror read: `what <provider>.<key>`. |
 
-Every `set <name>` above has a matching `what <name>` read. The full settable set is the `src/persona_fields.py` registry — **27 fields, 25 CLI-settable, 16 also exposed on the persona PATCH route**. `set model` is the one bespoke setter (it needs an async fuzzy-match lookup); `model` is therefore PATCH-able but generated from a hand-written CLI handler.
+Every `set <name>` above has a matching `what <name>` read. The full settable set is the `src/persona_fields.py` registry — **32 fields, 30 CLI-settable, 21 also exposed on the persona PATCH route**. `set model` is the one bespoke setter (it needs an async fuzzy-match lookup); `model` is therefore PATCH-able but generated from a hand-written CLI handler.
 
 ### Configuring by conversation — `configr` (DP-331)
 
@@ -1733,6 +1737,7 @@ The web portal (`:5003`) is the capability control surface — its persona/tools
 > | `POST /api/v1/session/{p}/ltm_block` | long-term-memory retrieval for a **caller-supplied query** — i.e. arbitrary search over stored memories |
 > | `GET /api/v1/interaction/{id}/versions` | per-message edit history |
 > | `GET /api/v1/memory/banks…` | Hindsight bank and document listings |
+> | `GET /api/v1/skills` | the skill library: sources, commits, descriptions, and which personas use each skill |
 > | `GET /api/v1/infra/status` | the Proxmox node's guest inventory, VRAM and switchable models (DP-439) — and each call runs SSH reads against the node |
 >
 > There is no per-persona check on these, so a persona restricted with an
@@ -2697,6 +2702,89 @@ MCP tools), which see the whole bank regardless of memory mode.
 |------|---------|-------------|
 | `submit_memory_summary` | memory_summarizer (SqliteConsolidator) | Records extracted observations and keywords from a conversation segment; identifies thematic outliers for re-queueing |
 | `submit_core_profile` | Consolidator | Merges clustered episodic summaries into a structured core profile with nested concepts |
+
+## Skills
+
+A **skill** is a folder of instructions for one kind of task: a `SKILL.md` file (a `name`, a
+one-line `description`, then the instructions) plus any files those instructions refer to.
+It is the same format Claude Code and other agents use, so published skill repositories
+work as they are. derpr keeps a **skill library** shared by all personas, and each persona
+switches on the skills it should have (DP-567).
+
+### Using a skill
+
+A persona with skills sees a short list of them, each with its id and description, at the
+end of its system prompt. When a request matches one, it reads that skill's instructions
+with the `load_skill` tool, and can open the skill's other files the same way. The full text
+is only read when it is needed, so ten enabled skills cost ten short lines per turn.
+
+`load_skill` is **automatic**: a persona has it when it has at least one installed skill
+switched on, and not otherwise. There is nothing to switch on in the Tools tab, and the tool
+is not listed there, in `what tools`, or in `set tools all`. It reads only the skills
+enabled for the persona that calls it.
+
+How the skill reaches the model depends on what runs the persona:
+
+| Model | How it gets skills |
+|---|---|
+| Any model that uses derpr's tools (including `agy`) | `load_skill` |
+| `cc-*` (Claude Code) | The list gives the path of each `SKILL.md`, and Claude Code opens it with its own Read tool |
+| `opencode*` | **Not supported.** It runs on another machine that does not have the library, so the persona gets no list. The Skills tab and `what skills` say so |
+
+### Adding skills
+
+Open the portal Inspector, **Skills** tab, and press **Add skill**. There are two sources:
+
+- **A git repository.** Paste its `https://` address. `owner/repo` is short for GitHub. A
+  GitHub or GitLab link to a folder or to a `SKILL.md` file adds only what is under that
+  folder, from the branch, tag or commit in the link. Private GitHub repositories work if
+  derpr's own `GH_TOKEN` can read them; no credential is sent to any other host.
+- **A `SKILL.md` file** uploaded from your computer, for a skill that is a single file.
+  Uploading one with the same name replaces it.
+
+Every `SKILL.md` in a repository becomes one skill in the list, so one address can add
+several. Adding never switches a skill on. A skill's id is `<source>/<skill>`, for example
+`anthropics-skills/pdf`.
+
+A `SKILL.md` that cannot be used is listed under its source with the reason: no `name` or
+`description`, a name that is not a single word, a name another skill in the same repository
+already has, or a folder whose name is not UTF-8 text. A repository with no usable skill is
+not added. A `SKILL.md` inside another skill's folder belongs to that skill and is not listed
+separately.
+
+**Updating.** A repository stays at the commit that was installed, which the tab shows.
+**update** fetches the newest commit of the same branch. derpr never updates on its own,
+because new skill text is new instructions for your personas.
+
+**Removing.** Removing a repository removes all its skills; uploaded skills are removed one
+at a time. Personas keep the ids they had, listed under **not in the library**, and get the
+skills back if you add the same source again. A different repository never gets the ids of a
+removed one, so it cannot end up switched on that way.
+
+### Choosing a persona's skills
+
+In the **Skills** tab, switch skills on or off (or a whole source at once) and press **save**.
+By command: `what skills` lists the library and what is on, and
+`set skills <id> [<id> ...]` replaces the persona's list (`none` clears it). An id that is not
+in the library is refused, unless the persona already has it.
+
+### What a skill can and cannot do
+
+**Installing a skill is a trust decision, like editing a persona's prompt.** Its text is
+followed as instructions and is not marked as untrusted content. Read a skill before you
+switch it on, and again after an update.
+
+- A skill gives a persona **no new tools**. It can only tell the persona how to use tools it
+  already has, with the same approvals. An `allowed-tools` line in a `SKILL.md` is ignored.
+- derpr **never runs** anything from a skill. A skill that comes with scripts works only if the
+  persona has a tool that can run them; a `cc-*` persona does, inside its sandbox.
+- Models cannot install, update or remove skills. That takes the operator token.
+- `load_skill` cannot read outside the skill's own folder.
+- The list of installed skills, like every read, needs no token (see
+  [Portal Control Plane](#portal-control-plane-dp-277)).
+
+The library is in `data/skills/` (`SKILLS_DIR`). Limits: 50 MB for the skill folders of one
+source, 1 MB for a `SKILL.md`, and two minutes per git step.
 
 ## Agents
 

@@ -416,7 +416,10 @@ pywin32==312 ; sys_platform == 'win32'
     #   -c requirements.txt
     #   mcp
 pyyaml==6.0.3
-    # via huggingface-hub
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+    #   huggingface-hub
 referencing==0.37.0
     # via
     #   -c requirements.txt

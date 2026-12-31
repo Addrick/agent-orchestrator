@@ -45,7 +45,7 @@ from src.chat_system import (
     PendingConfirmationEvent, ReasoningEvent, ResponseType, TokenEvent, ToolCallResultEvent,
     ToolCallStartEvent,
 )
-from src.interfaces import infra_panel
+from src.interfaces import infra_panel, skills_panel
 from src.interfaces.memory_rebuild import CONFIRM_PHRASE, MemoryRebuildJob
 from src.interfaces.http_protocol import GuardedH11Protocol
 from src.interfaces.transcript import build_transcript
@@ -63,7 +63,10 @@ from src.engine.providers.opencode import channel_ticket, ticket_channel
 from src.stagr.codr_ticket import ticket_titles
 from src.generation_params import CHAT_TEMPLATE_THINKING, THINKING_LEVELS
 from src.personas.store import save_personas_to_file
-from src.tool_policy import declares_irreversible, default_tool_state
+from src.skills import library as skill_library
+from src.skills.delivery import skill_delivery
+from src.skills.errors import SkillError
+from src.tool_policy import declares_irreversible, default_tool_state, is_automatic
 from src.utils.timeutil import iso_utc
 from src.interfaces._persona_patch import (
     _KNOWN_PATCH_KEYS_ENGINE as _KNOWN_PATCH_KEYS,
@@ -413,6 +416,7 @@ class KoboldEngineAdapter:
         # DP-487: portal turns run as tasks that outlive their connection.
         self._turn_runs = TurnRuns()
         self._setup_routes()
+        self._setup_skill_routes()
         self._setup_portal()
         self._setup_mcp_bridge()
 
@@ -775,6 +779,9 @@ class KoboldEngineAdapter:
                 "explicit_overrides": p.get_explicit_overrides(),
             },
             "service_bindings": p.get_service_bindings(),
+            "skills": p.get_skills(),
+            # DP-567: how this persona's model gets skills; "none" = it cannot.
+            "skill_delivery": skill_delivery(p.get_model_name()),
             "security_blocked": p.is_security_blocked(),
             "security_block_reasons": p.get_security_block_reasons(),
             # DP-513: accepted values per field, shown next to the inputs.
@@ -820,6 +827,65 @@ class KoboldEngineAdapter:
                 StaticFiles(directory=derpr_dist, html=True),
                 name="derpr_portal",
             )
+
+    def _setup_skill_routes(self) -> None:
+        """The skill library (DP-567), behind the Inspector's Skills tab. The
+        read is open like every GET; the rest take the operator token, which
+        is the trust decision for text a persona will follow as instructions."""
+        get_library = skill_library.get_library
+
+        @self.app.exception_handler(SkillError)
+        async def skill_error(request: Request, exc: SkillError) -> JSONResponse:
+            return skills_panel.error_response(exc)
+
+        @self.app.get("/api/v1/skills")
+        async def list_skills() -> Any:
+            sources = await asyncio.to_thread(get_library().sources)
+            return {"sources": [skills_panel.source_view(s, self._personas) for s in sources]}
+
+        @self.app.post("/api/v1/skills/sources")
+        async def add_skill_source(request: Request) -> Any:
+            """Install the skills of a git repository. Body: {"url": str}."""
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            url = body.get("url") if isinstance(body, dict) else None
+            if not isinstance(url, str) or not url.strip():
+                return JSONResponse(status_code=400, content={"error": "url required"})
+            source = await asyncio.to_thread(get_library().add_git, url)
+            await self._audit_control_change(
+                "skill_source_add", source.id, skills_panel.audit_state(source))
+            return JSONResponse(status_code=201,
+                                content={"source": skills_panel.source_view(source, self._personas)})
+
+        @self.app.post("/api/v1/skills/sources/{source_id}/update")
+        async def update_skill_source(source_id: str) -> Any:
+            source, changed = await asyncio.to_thread(get_library().update, source_id)
+            await self._audit_control_change(
+                "skill_source_update", source_id, skills_panel.audit_state(source), {"changed": changed})
+            return {"source": skills_panel.source_view(source, self._personas), "changed": changed}
+
+        @self.app.delete("/api/v1/skills/sources/{source_id}")
+        async def remove_skill_source(source_id: str) -> Any:
+            await asyncio.to_thread(get_library().remove, source_id)
+            await self._audit_control_change("skill_source_remove", source_id, {"removed": source_id})
+            return {"removed": source_id}
+
+        @self.app.post("/api/v1/skills/upload")
+        async def upload_skill(file: UploadFile = File(...)) -> Any:
+            """Install one SKILL.md from the operator's computer."""
+            data = await file.read(skill_library.MAX_SKILL_MD_BYTES + 1)
+            skill = await asyncio.to_thread(get_library().add_upload, data)
+            await self._audit_control_change("skill_upload", skill.id, {"skill": skill.id})
+            return JSONResponse(status_code=201,
+                                content={"skill": skills_panel.skill_view(skill, self._personas)})
+
+        @self.app.delete("/api/v1/skills/uploads/{name}")
+        async def remove_uploaded_skill(name: str) -> Any:
+            await asyncio.to_thread(get_library().remove_upload, name)
+            await self._audit_control_change("skill_upload_remove", name, {"removed": name})
+            return {"removed": name}
 
     def _setup_routes(self) -> None:
         @self.app.get("/api/v1/model")
@@ -923,6 +989,8 @@ class KoboldEngineAdapter:
             defs = self._tool_manager.get_tool_definitions()
             tools = []
             for t in defs:
+                if is_automatic(t):
+                    continue
                 func = t.get("function", {})
                 caps = t.get("capabilities", {})
                 tools.append({

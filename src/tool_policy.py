@@ -38,6 +38,14 @@ def declares_irreversible(definition: Optional[Dict[str, Any]]) -> bool:
     return bool(caps.get("irreversible") or caps.get("irreversible_if"))
 
 
+def is_automatic(definition: Dict[str, Any]) -> bool:
+    """Whether derpr offers the tool by itself, from something other than the
+    persona's tool policy (``load_skill``, offered with the persona's skills:
+    DP-567). Such a tool is left out wherever tools are listed or switched on,
+    because switching it there would do nothing."""
+    return bool(definition.get("automatic"))
+
+
 def default_tool_state(definition: Optional[Dict[str, Any]]) -> str:
     """The state a tool gets when it is enabled without one (DP-497): a
     write or an irreversible tool -> ``ask``, anything else -> ``allow``. No
@@ -123,13 +131,15 @@ class ToolPolicy:
         default (DP-497 retired the wildcard: it would have let a tool added
         later run unprompted, irreversible ones included, with nobody choosing
         that). Definitions carrying the ``dynamic`` marker (runtime-registered,
-        e.g. MCP-discovered, DP-268) are never part of the expansion.
+        e.g. MCP-discovered, DP-268) or ``automatic`` are never part of the
+        expansion.
         ``definitions`` is the live catalog — the leaf cannot import it."""
         index = definition_index(definitions)
         names: List[str] = []
         for name in enabled_tools:
             if name == "*":
-                names.extend(n for n, d in index.items() if not d.get("dynamic"))
+                names.extend(n for n, d in index.items()
+                             if not d.get("dynamic") and not is_automatic(d))
             else:
                 names.append(name)
         allow: List[str] = []

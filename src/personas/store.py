@@ -110,7 +110,8 @@ def _overridden_keys(persona: Any) -> Dict[str, Any]:
     """Optional keys written only when set, so an unset persona keeps
     following the global default rather than freezing today's value, and old
     save files round-trip to the same on-disk shape. DP-428 max_tool_calls ·
-    DP-491 LTM recall knobs · DP-255 Hindsight retain-tuning knobs."""
+    DP-491 LTM recall knobs · DP-255 Hindsight retain-tuning knobs · DP-567
+    skills."""
     candidates = {
         "max_tool_calls": persona.get_max_tool_calls(),
         "ltm_max_items": persona.get_ltm_max_items(),
@@ -121,6 +122,7 @@ def _overridden_keys(persona: Any) -> Dict[str, Any]:
         "observations_mission": persona.get_observations_mission(),
         "enable_observations": persona.get_enable_observations(),
         "disposition": persona.get_disposition(),
+        "skills": persona.get_skills() or None,
     }
     return {k: v for k, v in candidates.items() if v is not None}
 
@@ -331,6 +333,7 @@ def load_personas_from_file(file_path_override: Optional[str] = None) -> Optiona
                 ltm_max_items=new_persona.get("ltm_max_items"),
                 ltm_max_tokens=new_persona.get("ltm_max_tokens"),
                 ltm_budget=new_persona.get("ltm_budget"),
+                skills=new_persona.get("skills"),
                 tool_policy=temp_policy,
                 explicit_overrides=explicit_overrides,
                 meta_visible=new_persona.get("meta_visible", False),
@@ -420,6 +423,7 @@ def load_system_personas_from_file() -> Dict[str, Any]:
                 ltm_max_items=new_persona.get("ltm_max_items"),
                 ltm_max_tokens=new_persona.get("ltm_max_tokens"),
                 ltm_budget=new_persona.get("ltm_budget"),
+                skills=new_persona.get("skills"),
                 tool_policy=temp_policy,
                 explicit_overrides=explicit_overrides,
                 meta_visible=new_persona.get("meta_visible", False),

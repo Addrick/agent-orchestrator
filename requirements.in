@@ -38,6 +38,7 @@ numpy
 python-dotenv
 requests
 ddgs
+pyyaml  # SKILL.md front matter (DP-567)
 sqlite-vec
 
 # MCP client (DP-268): consume external MCP tool servers over streamable HTTP

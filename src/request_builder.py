@@ -30,6 +30,8 @@ from src.memory.memory_manager import MemoryManager
 from src.memory.retain_blocks import RetainScope, legacy_window, retain_scope
 from src.memory.scope_tags import recall_scope_tags
 from src.persona import Persona, MemoryMode
+from src.skills.delivery import LOAD_SKILL, skill_delivery, usable_skills
+from src.tool_policy import is_automatic
 from src.tools.definitions import MODEL_INCOMPATIBLE_TOOLS
 from src.tools.tool_loop import build_wire_messages, replayable_tool_context
 from src.tools.tool_manager import ToolManager
@@ -738,12 +740,14 @@ class RequestBuilder:
         is the persona system prompt; replayed tool turns are tagged
         tool_call/tool_result; on a non-retry turn the final user row is the
         composer's new message; everything else is sliding-window history. The
-        user row the LTM block rides on (DP-431) gets a `+ltm` suffix.
+        user row the LTM block rides on (DP-431) gets a `+ltm` suffix, and the
+        system prompt a `+skills` one when it ends in a skill list (DP-567).
         """
         sources: List[str] = []
         for i, m in enumerate(messages):
             if i == 0:
-                sources.append("persona.prompt")
+                listed = str(m.get("content") or "").endswith("</skills>")
+                sources.append("persona.prompt+skills" if listed else "persona.prompt")
                 continue
             role = m.get("role")
             if role == "tool":
@@ -886,7 +890,8 @@ class RequestBuilder:
         all_tools = self._tool_manager_lookup().get_tool_definitions()
 
         # 1. Primary filtering via ToolPolicy
-        tools_for_llm = persona.get_tool_policy().filter_tools(all_tools)
+        tools_for_llm = persona.get_tool_policy().filter_tools(
+            [t for t in all_tools if not is_automatic(t)])
 
         # 2. Filter out tools whose service_binding isn't in the persona's bindings
         bindings = set(persona.get_service_bindings())
@@ -898,6 +903,12 @@ class RequestBuilder:
         tools_for_llm = [t for t in tools_for_llm
                          if model_prefix not in MODEL_INCOMPATIBLE_TOOLS.get(
                              t.get('function', {}).get('name'), set())]
+
+        # 4. load_skill comes with the persona's skills (DP-567)
+        model_name = persona.get_model_name()
+        if skill_delivery(model_name) == "tool" and usable_skills(persona.get_skills(), model_name):
+            tools_for_llm += [t for t in all_tools
+                              if t.get('function', {}).get('name') == LOAD_SKILL]
 
         return tools_for_llm
 

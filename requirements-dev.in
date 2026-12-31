@@ -16,6 +16,7 @@ coverage
 flake8
 mypy
 types-requests
+types-pyyaml
 
 # Build tooling
 pip-tools

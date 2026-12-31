@@ -98,6 +98,8 @@ CONTROL_ROUTES = [
     ("PUT", "/api/v1/local_backend", {"url": "http://evil:5001"}),
     ("POST", "/api/v1/local_backend/save", None),
     ("DELETE", "/api/v1/local_backend", None),
+    ("POST", "/api/v1/skills/sources", {"url": "evil/skills"}),
+    ("DELETE", "/api/v1/skills/sources/x", None),
 ]
 
 

@@ -7,6 +7,7 @@
 import type {
   Persona,
   ToolDef,
+  SkillSource,
   ChannelGroup,
   Chunk,
   VersionsResponse,
@@ -61,6 +62,28 @@ export const MOCK_PERSONA: Persona = {
   security_blocked: false,
   security_block_reasons: [],
 }
+
+export const MOCK_SKILLS: SkillSource[] = [
+  {
+    id: 'acme-skills',
+    kind: 'git',
+    url: 'https://github.com/acme/skills',
+    ref: null,
+    subdir: null,
+    commit: '3f1c9a07d2b84e5f6a7b8c9d0e1f2a3b4c5d6e7f',
+    added_at: '2026-01-05T10:00:00+00:00',
+    updated_at: '2026-01-05T10:00:00+00:00',
+    problems: [],
+    skills: [
+      {
+        id: 'acme-skills/pdf',
+        name: 'pdf',
+        description: 'Extract, merge and fill in PDF files.',
+        used_by: [],
+      },
+    ],
+  },
+]
 
 export const MOCK_TOOLS: ToolDef[] = [
   {

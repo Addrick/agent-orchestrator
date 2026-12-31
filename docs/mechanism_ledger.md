@@ -236,6 +236,7 @@ recorded anywhere as deliberate. Same `unreviewed` row in the capability map.
 | Hindsight | `httpx.AsyncClient` | — | `HindsightAPIError` | health probe |
 | kcpp adapter | `httpx.AsyncClient` | — | `httpx.RequestError` | — |
 | MCP server | `ClientSession` | — | reconnect loop | `MCP_ENABLED` |
+| Skill library add / update (`skills/library.py`, DP-567) | `git fetch` over https via `git_support.run_git` | one change at a time (library lock) | `SkillError` → 400 | operator token on the route; no tool reaches it |
 
 **Finding D1 — RESOLVED (DP-348, merged).** There is now **one** node door:
 `proxmox.ssh.run_node_command`, imported by both `huggingface/handler.py` and

@@ -98,6 +98,9 @@
   .toolrow .nm { font-size: 13px; overflow-wrap: anywhere; }
   .toolrow .ds { font-size: 12px; }
   .tristate .tri { padding: 9px 11px; font-size: 11px; }
+  .toolrow .en { padding: 12px 6px; }
+  .section.toolgrp .skillgrp ~ .grpbulk { margin-left: auto; }
+  .skilladd, .skilladd .hint, .skillsrc { font-size: 12px; }
   .bulkrow { flex-wrap: wrap; }
   .bindrow, .ovrow { min-height: 40px; flex-wrap: wrap; }
   .mini { padding: 7px 10px; font-size: 11px; }

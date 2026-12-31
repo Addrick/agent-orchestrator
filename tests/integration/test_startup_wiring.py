@@ -266,6 +266,7 @@ def test_persona_with_all_bindings_sees_all_tools(wired_system):
         if model_prefix in prefixes
     }
     expected = all_defined - incompatible - set(MemorySourceHandler.TOOL_NAMES)  # Hindsight-only
+    expected -= {"load_skill"}  # follows the persona's skills, not its tools (DP-567)
 
     missing = expected - filtered_names
     assert not missing, f"Tools missing from persona's filtered set: {missing}"

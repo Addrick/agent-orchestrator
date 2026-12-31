@@ -4,9 +4,10 @@ import type { PortalStore } from '../state/store'
 import { policyLabel, estimateTokens, fmtTok } from '../state/util'
 import { readPref, writePref } from '../state/persist'
 import { startDragResize } from './dragResize'
+import { SkillsPane } from './SkillsPane'
 
-type Tab = 'persona' | 'tools' | 'raw'
-const TABS: Tab[] = ['persona', 'tools', 'raw']
+type Tab = 'persona' | 'tools' | 'skills' | 'raw'
+const TABS: Tab[] = ['persona', 'tools', 'skills', 'raw']
 
 interface Props {
   store: PortalStore
@@ -14,7 +15,8 @@ interface Props {
 
 // Inspector chrome. Persona tab = editable base-vs-kobold split (PATCH for the
 // fields the adapter accepts, dev_command for thinking_level); Tools tab = live
-// enable toggles via `set tools`; Raw req = the parity /assemble tab (S5).
+// enable toggles via `set tools`; Skills tab = the shared skill library and
+// which of it this persona has (SkillsPane.tsx); Raw req = the parity /assemble tab (S5).
 // Min/max for the draggable inspector width (px). The grid column reads
 // --insp-w; dragging the left-edge handle rewrites it on :root.
 const INSP_MIN = 300
@@ -53,7 +55,7 @@ export function Inspector({ store }: Props) {
         title="drag to resize"
       />
       <div className="insp-tabs">
-        {(['persona', 'tools', 'raw'] as Tab[]).map((t) => (
+        {TABS.map((t) => (
           <button
             key={t}
             className={'insp-tab' + (tab === t ? ' active' : '')}
@@ -70,6 +72,9 @@ export function Inspector({ store }: Props) {
         {tab === 'persona' && <PersonaPane key={persona?.name ?? '∅'} store={store} />}
         {tab === 'tools' && (
           <ToolsPane key={persona?.name ?? '∅'} persona={persona} tools={tools} store={store} />
+        )}
+        {tab === 'skills' && (
+          <SkillsPane key={persona?.name ?? '∅'} persona={persona} store={store} />
         )}
         {tab === 'raw' && <RawPane store={store} />}
       </div>

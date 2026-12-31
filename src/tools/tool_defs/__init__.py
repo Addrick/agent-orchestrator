@@ -19,6 +19,7 @@ from src.tools.tool_defs.mcp import MCP_TOOLS
 from src.tools.tool_defs.proposals import PROPOSAL_TOOLS
 from src.tools.tool_defs.notify import NOTIFY_TOOLS
 from src.tools.tool_defs.compute import COMPUTE_TOOLS
+from src.tools.tool_defs.skills import SKILL_TOOLS
 
 __all__ = [
     "SEARCH_TOOLS",
@@ -34,4 +35,5 @@ __all__ = [
     "PROPOSAL_TOOLS",
     "NOTIFY_TOOLS",
     "COMPUTE_TOOLS",
+    "SKILL_TOOLS",
 ]
