@@ -149,6 +149,7 @@ async def test_openai_wire_payload_matches_golden(text_engine, monkeypatch):
     # DP-206 cutover: the one-shot path drains the canonical stream, so the
     # transport gains `stream=True` — everything else must stay byte-equal.
     assert captured.pop("stream") is True
+    assert captured.pop("stream_options") == {"include_usage": True}  # DP-565
 
     # The payload dump rewrites `tools` to a name list on the SAME dict object
     # that was sent over the wire, so reconstruct the wire view from the dump
@@ -417,6 +418,7 @@ async def test_local_wire_payload_matches_golden(text_engine):
     )
     captured = dict(client.chat.completions.create.call_args.kwargs)
     assert captured.pop("stream") is True
+    assert captured.pop("stream_options") == {"include_usage": True}  # DP-565
     assert captured == LOCAL_GOLDEN_WIRE
     assert payload == {**{k: v for k, v in LOCAL_GOLDEN_WIRE.items() if k != "tools"},
                        "tools": ["get_weather", "create_note"]}

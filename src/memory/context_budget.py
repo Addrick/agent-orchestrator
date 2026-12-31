@@ -6,26 +6,36 @@
 semantic. Effective prompt-prune budget
 is therefore `max_context_tokens - response_token_limit`.
 
-Today this module only does char/4 estimation + drop-oldest pruning;
-future work documented in `memory/project-history/plans/web_ui_roadmap.md`
-(dynamic LTM-depth modulation, real tokenizer swap, retrieval-score-weighted
-budget allocation) lands here.
+This module estimates tokens from characters and prunes oldest-first.
+`prompt_calibration` corrects the estimate with the prompt size the model's
+server reports.
 """
 
 import json
+import math
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 def estimate_tokens(text: str) -> int:
     """Char/4 token estimate. Empty string → 0.
 
-    Cheap and deterministic — no tokenizer roundtrip. Replace with a real
-    tokenizer when char/4 drift becomes load-bearing (likely first observed
-    on long CJK content).
+    Cheap and deterministic — no tokenizer roundtrip. Prose and code measured
+    4.0-4.7 characters per token on Mistral 5 Nano (DP-565).
     """
     if not text:
         return 0
     return (len(text) + 3) // 4
+
+
+# Tool calls and tool output are JSON, ids, paths and hashes, which split into
+# more tokens: 2.2-3.6 characters each on Mistral 5 Nano (DP-565), 2.64 over a
+# whole tool-heavy prompt on Qwen (DP-471).
+TOOL_CHARS_PER_TOKEN = 2.6
+
+
+def estimate_tool_tokens(text: str) -> int:
+    """Token estimate for tool calls, tool results and tool definitions."""
+    return math.ceil(len(text) / TOOL_CHARS_PER_TOKEN) if text else 0
 
 
 def _message_tokens(msg: Dict[str, Any]) -> int:
@@ -44,17 +54,18 @@ def _message_tokens(msg: Dict[str, Any]) -> int:
     """
     total = 0
     if msg.get("tool_calls"):
-        total += estimate_tokens(json.dumps(msg["tool_calls"], default=str))
+        total += estimate_tool_tokens(json.dumps(msg["tool_calls"], default=str))
+    estimate = estimate_tool_tokens if msg.get("role") == "tool" else estimate_tokens
     content = msg.get("content")
     if isinstance(content, str):
-        total += estimate_tokens(content)
+        total += estimate(content)
     elif isinstance(content, list):
         for part in content:
             if not isinstance(part, dict):
                 continue
             t = part.get("text")
             if isinstance(t, str):
-                total += estimate_tokens(t)
+                total += estimate(t)
     return total
 
 
