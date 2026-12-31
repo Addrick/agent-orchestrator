@@ -2,12 +2,19 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
+import { normalizeMath } from '../state/mathDelimiters'
 
 interface Props {
   content: string
 }
 
-type MdNode = { type: string; value?: string; children?: MdNode[] }
+type MdNode = {
+  type: string
+  value?: string
+  children?: MdNode[]
+  position?: { start: { offset?: number } }
+  data?: { hProperties?: { className?: string[] } }
+}
 
 function splitSoftBreaks(node: MdNode): void {
   if (!node.children) return
@@ -39,16 +46,32 @@ function remarkSoftBreaks() {
   }
 }
 
+// remark-math typesets `$$…$$` inside a line as inline math; everyone writing it means
+// display. rehype-katex picks the mode from this class.
+function markDisplayMath(node: MdNode, source: string): void {
+  const start = node.position?.start.offset
+  if (node.type === 'inlineMath' && start !== undefined && /^\$\$(?!\$)/.test(source.slice(start, start + 3))) {
+    node.data = { ...node.data, hProperties: { className: ['language-math', 'math-display'] } }
+  }
+  node.children?.forEach((child) => markDisplayMath(child, source))
+}
+
+function remarkDisplayMath() {
+  return (tree: unknown, file: { toString(): string }) => {
+    markDisplayMath(tree as MdNode, file.toString())
+  }
+}
+
 // Streaming-safe: an unterminated $...$/$$...$$ mid-token just renders as
 // literal text until the closing delimiter arrives, no crash.
 export function MessageBody({ content }: Props) {
   return (
     <div className="md">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, remarkSoftBreaks]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkDisplayMath, remarkSoftBreaks]}
         rehypePlugins={[rehypeKatex]}
       >
-        {content}
+        {normalizeMath(content)}
       </ReactMarkdown>
     </div>
   )
