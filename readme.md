@@ -16,8 +16,8 @@ The separate Gmail connector is an unused proof of concept.
 
 ## Architecture
 
-flowchart TB
 ```mermaid
+flowchart TB
     clients["Discord · Web portal · Zammad agents"] --> chat["ChatSystem"]
     chat --> request["RequestBuilder"]
     request --> recall["SQLite or Hindsight recall"]
@@ -63,7 +63,7 @@ src/
                          DateTagger, SqliteConsolidator, AgentServiceIntegration
   interfaces/            discord_bot, gmail_bot, kobold_engine_adapter (FastAPI
                          portal), transcript, turn_runs, memory_rebuild,
-                         http_protocol, infra_panel
+                         http_protocol, infra_panel, skills_panel
   clients/               ZammadClient + ZammadIntegration, NotificationRouter,
                          Notifier impls, ServiceIntegration ABC
   personas/              store.py — persona/model file persistence
@@ -71,7 +71,7 @@ src/
                          claude_cli_env, notes_workspace, history_shape,
                          google_utils, message_utils, model_utils
   bootstrap/  database/  proposals/  security/  self_edit/  voice/
-  proxmox/  huggingface/  stagr/  — subsystems; see docs/architecture/architecture.md
+  proxmox/  huggingface/  stagr/  skills/  — subsystems; see docs/architecture/architecture.md
   app_manager.py         Top-level lifecycle
   main.py                Startup wiring
 config/                  global_config.py, default_personas.json,

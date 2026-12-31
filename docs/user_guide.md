@@ -178,7 +178,7 @@ If the backend stops answering, the line turns amber and reads `backend unreacha
 
 - **Host strip** — the model being served, node uptime and load, and VRAM used / total on each GPU card, with a compact refresh button (`↻ Refresh`) and the time of the last read. The last successful status is cached in this browser (`localStorage`), so reopening the panel or reloading shows it straight away (`cached HH:MM:SS · refreshing…`) while a live read runs. Reads refresh every 15 s while the view is open and stop when you leave it.
 - **Guests** — every container and VM with its vmid, name, kind and status (and a lock, if Proxmox reports one). A running guest offers **stop** and **reboot**; a stopped one offers **start**.
-- **Models** — every installed model that can serve `:5001`, on **every inference engine**: koboldcpp (CT101), Strata (CT102, two builds), and Radiance and Paiton vLLM (both CT103, one at a time). Rows are grouped by base model family (e.g. `Qwen 4`, `Qwen 3.8`, `Flash-Next`, `Glimmer`, `NemoChonk`, `Inkling`) in one compact table with collapsible group headers (folds are remembered in this browser; the header shows a green dot if the active model is inside, and the group's top decode speed when collapsed). Each row shows the model and its file, its engine and container, size, context size and KV precision, and a `cold` or `pinned` mark where one applies. The group holding the serving model comes first, then the rest by fastest decode speed. A stopped container's models are listed too, with a line under the table saying when they were last read. Any row that is not active offers **activate**, whichever container it lives in (DP-538): the confirm names the containers that go down and come up, and the swap then runs as a job (below). A unit that cannot start is named under the table with the reason, such as a missing model file. A cold koboldcpp model promotes first, so activation returns `promoting` and takes minutes; the confirm prompt says so, and hovering the `cold` pill explains it.
+- **Models** — every installed model that can serve `:5001`, on **every inference engine**: koboldcpp (CT101), Strata (CT102, one engine per model family), and Radiance and Paiton vLLM (both CT103, one at a time). Rows are grouped by base model family (e.g. `Qwen 4`, `Qwen 3.8`, `Flash-Next`, `Glimmer`, `NemoChonk`, `Inkling`) in one compact table with collapsible group headers (folds are remembered in this browser; the header shows a green dot if the active model is inside, and the group's top decode speed when collapsed). Each row shows the model and its file, its engine and container, size, context size and KV precision, and a `cold` or `pinned` mark where one applies. The group holding the serving model comes first, then the rest by fastest decode speed. A stopped container's models are listed too, with a line under the table saying when they were last read. Any row that is not active offers **activate**, whichever container it lives in (DP-538): the confirm names the containers that go down and come up, and the swap then runs as a job (below). A unit that cannot start is named under the table with the reason, such as a missing model file. A cold koboldcpp model promotes first, so activation returns `promoting` and takes minutes; the confirm prompt says so, and hovering the `cold` pill explains it.
 - **Speed and battery columns (DP-556)** — **decode** (generation) and **prefill** (prompt reading) in tok/s, each as the lowest to highest speed measured on the R9700, with a bar that compares it against the fastest model in the list. Hover a value for the prompt sizes, the settings and the date. The rows were not all measured the same way, so read the hover text before trusting a small gap. **battery** is the share of right answers in the kcpp-ops model battery; hover for the score per question set, and a `loops` mark means the model got stuck repeating itself. The sets are small and the slower models were asked fewer questions, so a few points' difference means little. A dash means nobody has measured it. The numbers are kept by hand in `config/model_benchmarks.json`: add a model's entry after benchmarking it. A unit whose model file name or size has changed shows dashes until it is measured again.
 - **reboot node** — at the foot of the guest list, separate from the per-guest buttons.
 - **Install a model (DP-536)** — `hypr`'s HuggingFace provisioning (`hf_search`, `hf_files`, `install_model`, `install_status`) as a form, folded until you open it, so a preset model can be added without a conversation. Type a search (only repos tagged `gguf` are returned — the official upstream repo of a model never is; pick the community quant whose `base_model:` tag matches) and pick a repo; its gguf files are listed with size and sha256 (a file with no sha256 cannot be installed, and neither can one part of a split gguf, marked `split` — the installer downloads a single file). Pick a file, then give the unit a **name** (lowercase letters, digits, dashes — it becomes `koboldcpp-<name>.service`), a **context size** (default 8192) and a **KV precision** (`q8` usual, `f16` only with room to spare, `q4` only when nothing else fits). The current VRAM free/total sits beside the form; size against a model already in the list of similar weight rather than by arithmetic. **install** asks for the usual inline confirm, naming the repo, file, bytes and sha256, then starts the download on the node. The approved sha256 goes with the request: if the file changed on HuggingFace in between, nothing is installed and the panel says so; otherwise the result line shows the digest enforced.
@@ -2521,14 +2521,21 @@ Inspector, or removed as a unit:
 
 | Entry | Tool names | Reach |
 |---|---|---|
-| `hindsight` | `mcp__hindsight__<tool>` | **The calling persona's own bank.** `bank_id` is bound to `{PERSONA}`: it is not in any schema, and derpr sets it to the calling persona's name on every call, so a persona can only reach its own bank. `list_banks` takes no bank and is not registered here. |
+| `hindsight` | `mcp__hindsight__<tool>` | **The calling persona's own bank.** `bank_id` is bound to `{PERSONA}`: it is not in any schema, and derpr sets it to the calling persona's name on every call, so a persona can only reach its own bank. `list_banks` and `list_knowledge_banks` take no bank and are not registered here. |
 | `hindsight-admin` | `mcp__hindsight-admin__<tool>` | **Any bank.** `bank_id` is an ordinary argument the model fills, plus `list_banks`. Operator personas only. |
 
 Both point at Hindsight's root `/mcp` endpoint and are marked `trusted`, so each tool's
-read/write classification comes from Hindsight's own annotations. Today (Hindsight
-0.10) that makes `recall`, `reflect`, `get_*`, `list_*`, `search_knowledge_base` and
-`get_knowledge_base_tree` reads, which run without approval. Every other tool is a
-write and parks. `delete_*` and `clear_*` are also irreversible.
+read/write classification comes from Hindsight's own annotations. That makes `recall`,
+`reflect`, `get_*`, `list_*` and `search_*` reads, which run without approval. Every other
+tool is a write and parks. `delete_*`, `clear_*` and
+`invalidate_memory` are also irreversible.
+
+> ⚠️ **Tool names changed between Hindsight 0.10 and 1.3.2.** The names below are the 1.3.2
+> ones. `get_knowledge_base_tree` is now `get_page_tree`, `get_knowledge_page` is `get_page`,
+> `search_knowledge_base` is `search_pages`, `create_knowledge_folder` is
+> `create_page_folder`, `create_knowledge_page` is `create_page` and `update_knowledge_node`
+> is `update_page_node`. A persona whose saved tool list still has an old name is not offered
+> that tool.
 
 ```json
 {
@@ -2571,13 +2578,13 @@ What to put on an allowlist:
 - **Reads:** `recall`, `reflect`, `get_bank`, `list_documents`, `get_document`,
   `list_memories`, `get_memory`, `list_mental_models`, `get_mental_model`,
   `list_directives`, `list_tags`, `list_operations`, `get_operation`,
-  `get_knowledge_base_tree`, `get_knowledge_page`, `search_knowledge_base`.
+  `get_page_tree`, `get_page`, `search_pages`, `search_mental_models`.
 - **Writes (park for approval):** `update_bank` (the live way to change a bank's
   missions, recall budgets, etc. — but **not disposition** when the persona sets
   one: derpr re-applies the persona's `disposition` to the bank at every startup, so
   change it in the persona), `create_mental_model`, `update_mental_model`,
-  `refresh_mental_model`, `create_directive`, `create_knowledge_folder`,
-  `create_knowledge_page`, `update_knowledge_node`, `update_memory`,
+  `refresh_mental_model`, `create_directive`, `create_page_folder`,
+  `create_page`, `update_page_node`, `update_memory`,
   `invalidate_memory`, `cancel_operation`. None of these carry derpr's untrusted
   tagging: approving model-authored text here stores it as trusted, and a directive
   applies to every later `reflect`. Deny any proposal from a turn that read web
@@ -2592,8 +2599,8 @@ What to put on an allowlist:
 request whether or not the model calls them. Measured on Hindsight 0.10 (DP-426):
 the 16 reads cost ≈2.9k tokens, and the full read + write set above costs ≈12.7k.
 Four authoring tools account for ≈8.3k of that, at roughly 2k each:
-`create_mental_model`, `update_mental_model`, `create_knowledge_page` and
-`update_knowledge_node`. The prod default is reads plus the seven light writes
+`create_mental_model`, `update_mental_model`, `create_page` and
+`update_page_node` (named `create_knowledge_page` and `update_knowledge_node` then). The prod default is reads plus the seven light writes
 (≈4.4k). Add a heavy tool to a persona's allowlist when it actually needs one. They
 are all registered already, so this is an allowlist edit, not a config change.
 

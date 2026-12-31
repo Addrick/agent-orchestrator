@@ -212,8 +212,9 @@ Load-bearing details:
   parsed unconditionally, but sets `full_text = tool_parser.visible_text`, so
   the prose survived and only a phantom `tool_calls` event was emitted. That
   graceful degradation is exactly why the agy bug went unseen on the dev box.
-  `_kobold_stream` now takes `parse_tool_calls`, passed as `bool(tool_list)` /
-  `bool(tools_advertised)` by its two callers.
+  `_kobold_stream` was given `parse_tool_calls`, passed as `bool(tool_list)` /
+  `bool(tools_advertised)` by its two callers. DP-417 later removed it: the local
+  server now parses tool calls itself, so only `agy` still parses text.
 
   `tests/test_toolless_completion_contract.py` pins both halves across agy, cc
   and local at their **transport** seams (CLI subprocess, HTTP stream), because
