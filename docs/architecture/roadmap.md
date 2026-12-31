@@ -31,7 +31,7 @@ type: project
 ## Medium-term
 
 - [ ] **Layered system prompt composition** — pipeline instead of monolithic prompt string
-- [ ] **Skills / instruction loading** — markdown files in `skills/`, loaded on demand into system prompt
+- [x] **Skills / instruction loading** — **Done in DP-567:** a skill library installed from git repositories or uploads, a `skills` list per persona, an index in the system prompt and `load_skill` for the text. See "Skills" in `../user_guide.md`
 - [x] **MCP client (Phase 1)** — consume external MCP servers, expose their tools to the LLM as `mcp__<server>__<tool>`. See `plans/mcp_strategy.md` for the full phased plan. **MERGED (DP-268, PR #154, `a24996b`):** all phases 0–3 shipped (registry refactor + `MCPClientManager` + add/remove/list management tools + hot-reload maintenance loop).
 - [ ] **Interface refactor** — Discord/Gmail should split into client/service/interface layers like Zammad
 

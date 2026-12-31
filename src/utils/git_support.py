@@ -12,8 +12,9 @@ Pure `subprocess` + `git`. No engine coupling, no derpr imports beyond config.
 """
 
 import logging
+import os
 import subprocess
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +31,22 @@ _GH_CREDENTIAL_HELPER = (
 
 
 class GitError(RuntimeError):
-    """Raised when a git invocation fails, times out, or git is missing."""
+    """Raised when a git invocation fails, times out, or git is missing.
+
+    `stderr` is git's own explanation (or ours, when git never ran) without
+    the command line, for a message shown to a person."""
+
+    def __init__(self, message: str, stderr: str = "") -> None:
+        super().__init__(message)
+        self.stderr = stderr or message
 
 
-def run_git(args: List[str], cwd: Optional[str] = None) -> str:
+def run_git(args: List[str], cwd: Optional[str] = None,
+            env: Optional[Mapping[str, str]] = None,
+            timeout: int = GIT_TIMEOUT_SECONDS) -> str:
     """Run a git command, returning stdout. Raises `GitError` on failure
-    (non-zero exit, missing binary, or timeout) with a clear message."""
+    (non-zero exit, missing binary, or timeout) with a clear message. `env`
+    adds to the inherited environment."""
     cmd = ["git", *args]
     try:
         proc = subprocess.run(
@@ -43,20 +54,33 @@ def run_git(args: List[str], cwd: Optional[str] = None) -> str:
             cwd=cwd,
             capture_output=True,
             text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
+            timeout=timeout,
+            env={**os.environ, **env} if env else None,
         )
     except FileNotFoundError as e:
         raise GitError("git binary not found on PATH.") from e
     except subprocess.TimeoutExpired as e:
         raise GitError(
-            f"git {' '.join(args)} timed out after {GIT_TIMEOUT_SECONDS}s."
+            f"git {' '.join(args)} timed out after {timeout}s.",
+            f"git timed out after {timeout}s.",
         ) from e
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         raise GitError(
-            f"git {' '.join(args)} failed (exit {proc.returncode}): {stderr}"
+            f"git {' '.join(args)} failed (exit {proc.returncode}): {stderr}",
+            stderr,
         )
     return proc.stdout
+
+
+def github_auth_args() -> List[str]:
+    """`-c` options that let one git command read a private github.com repo
+    with `$GH_TOKEN`, by the same helper as `configure_push_auth`. Scoped to
+    github.com, so the token is never offered to another host. Empty when
+    there is no token."""
+    if not os.environ.get("GH_TOKEN"):
+        return []
+    return ["-c", f"credential.https://github.com.helper={_GH_CREDENTIAL_HELPER}"]
 
 
 def configure_push_auth(repo_dir: str) -> None:

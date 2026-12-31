@@ -107,6 +107,11 @@ export interface Persona {
   // services this persona may use tools from (gate 2 in _filter_tools_for_persona).
   // a service tool is only offered to the model if its binding is listed here.
   service_bindings: string[]
+  // DP-567: library skills switched on, by id. May name one that is not
+  // installed. Optional: older engines omit both.
+  skills?: string[]
+  // how this persona's model gets skills; 'none' = it cannot use them
+  skill_delivery?: 'tool' | 'path' | 'none'
   // kobold-only
   top_p: number | null
   top_k: number | null
@@ -158,6 +163,27 @@ export interface ToolDef {
   // owning service (e.g. 'zammad'); null/absent for built-in/local tools.
   service_binding?: string | null
   capabilities: ToolCapabilities
+}
+
+// ---- GET /api/v1/skills (DP-567) ----
+export interface Skill {
+  id: string // '<source id>/<name>'
+  name: string
+  description: string
+  used_by: string[] // persona names
+}
+
+export interface SkillSource {
+  id: string // 'uploads' holds every uploaded skill
+  kind: 'git' | 'upload'
+  url: string | null
+  ref: string | null // null = the default branch
+  subdir: string | null
+  commit: string | null
+  added_at: string | null
+  updated_at: string | null
+  problems: string[]
+  skills: Skill[]
 }
 
 export interface ToolsCatalog {

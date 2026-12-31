@@ -19,6 +19,7 @@ from src.engine import TextEngine
 from src.memory.memory_manager import MemoryManager
 from src.persona import Persona
 from src.tools.ingest_path import IngestPathHandler
+from src.tools.load_skill import LoadSkillHandler
 from src.tools.pubmed import PubMedSearchHandler
 from src.tools.tool_manager import (
     MemoryRecallHandler, MemorySourceHandler, MemoryToolHandler, ToolManager,
@@ -87,6 +88,7 @@ def build_tool_manager(
         cache_dir=global_config.INGEST_CACHE_DIR,
         persona_lookup=personas.get,
     ).register(tool_manager)
+    LoadSkillHandler(persona_lookup=personas.get).register(tool_manager)
     return tool_manager
 
 

@@ -31,7 +31,7 @@ allow).
 from typing import Any, Dict, Iterable, List, Tuple
 
 from src.tool_policy import (
-    POLICY_VERSION, ToolPolicy, default_tool_state, definition_index, pre_dp497_state,
+    POLICY_VERSION, ToolPolicy, default_tool_state, definition_index, is_automatic, pre_dp497_state,
 )
 
 
@@ -71,7 +71,8 @@ def resolve_stored_policy(
     expanded: List[str] = []
     if "*" in allow or "*" in ask:
         listed = set(allow) | set(ask)
-        expanded = [n for n, d in index.items() if not d.get("dynamic") and n not in listed]
+        expanded = [n for n, d in index.items()
+                    if not d.get("dynamic") and not is_automatic(d) and n not in listed]
         allow = [n for n in allow if n != "*"]
         ask = [n for n in ask if n != "*"]
         changes.append(f"'*' expanded to {len(expanded)} tool(s) at their defaults")

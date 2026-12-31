@@ -35,6 +35,8 @@ from src.persona import (
     LTM_BUDGETS, LTM_MAX_ITEMS_MIN, LTM_MAX_TOKENS_MIN,
     ExecutionMode, MemoryMode, Persona,
 )
+from src.skills.delivery import skill_delivery
+from src.skills.library import get_library
 from src.tool_policy import KNOWN_OVERRIDES
 
 # `what <field>` renderer: persona -> response text.
@@ -311,6 +313,53 @@ def _set_service_bindings(args: List[str], persona: Persona) -> Tuple[Optional[s
     bindings = [b.strip() for b in value_str.split(',') if b.strip()]
     persona.set_service_bindings(bindings)
     return f"Service bindings for {persona.get_name()} set to: {', '.join(bindings)}.", True
+
+
+def _what_skills(p: Persona) -> str:
+    """The skill library, and which of it this persona has on (DP-567)."""
+    library = get_library().skills()
+    enabled = p.get_skills()
+    lines = [f"Skills for {p.get_name()}:"]
+    lines += [f"- {skill_id} [{'ON' if skill_id in enabled else 'off'}]: {skill.description}"
+              for skill_id, skill in library.items()]
+    lines += [f"- {skill_id} [UNAVAILABLE]: not in the library"
+              for skill_id in enabled if skill_id not in library]
+    if not library:
+        lines.append("The skill library is empty. Use Add skill in the portal Inspector's Skills tab.")
+    if skill_delivery(p.get_model_name()) == "none":
+        lines.append(f"Note: the persona's model ({p.get_model_name()}) cannot use skills: opencode "
+                     "runs on a machine that does not have the library.")
+    return "\n".join(lines)
+
+
+def _unknown_skills(persona: Persona, skill_ids: List[str]) -> List[str]:
+    """Ids that are not in the library. One the persona already has passes: its
+    source may be gone for now, and saving another change must not drop it."""
+    known = {*get_library().skills(), *persona.get_skills()}
+    return [i for i in skill_ids if i not in known]
+
+
+def _set_skills(args: List[str], persona: Persona) -> Tuple[Optional[str], bool]:
+    if len(args) < 2:
+        return "Usage: set skills <id> [<id> ...] | none. `what skills` lists the ids.", False
+    raw = ' '.join(args[1:]).strip()
+    ids, error = _parse_string_list_arg('skills', raw if raw.startswith('[') else raw.replace(',', ' '))
+    if ids is None:
+        return error, False
+    unknown = _unknown_skills(persona, ids)
+    if unknown:
+        return (f"Error: not in the skill library: {', '.join(unknown)}. "
+                "`what skills` lists the ids. Nothing was changed."), False
+    persona.set_skills(ids)
+    return f"Skills for {persona.get_name()}: {', '.join(persona.get_skills()) or 'none'}.", True
+
+
+def _patch_skills(persona: Persona, value: Any) -> bool:
+    if not isinstance(value, list) or not all(isinstance(i, str) for i in value) \
+            or _unknown_skills(persona, value):
+        return True
+    persona.set_skills(value)
+    return False
 
 
 def _set_chat_template(args: List[str], persona: Persona) -> Tuple[Optional[str], bool]:
@@ -713,6 +762,14 @@ PERSONA_FIELDS: List[PersonaField] = [
             f"{', '.join(p.get_service_bindings()) if p.get_service_bindings() else 'none'}."
         ),
         set_cli=_set_service_bindings,
+    ),
+    PersonaField(
+        name='skills',
+        describe=_what_skills,
+        set_cli=_set_skills,
+        patch_key='skills',
+        patch_apply=_patch_skills,
+        constraint="a list of ids from the skill library",
     ),
     PersonaField(
         name='long_term_memory',

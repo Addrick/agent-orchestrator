@@ -3,6 +3,7 @@
 import pytest
 from src.tool_policy import (
     POLICY_VERSION, WILDCARD_RETIRED, ToolPolicy, declares_irreversible, default_tool_state,
+    is_automatic,
 )
 from src.tools.definitions import ALL_TOOL_DEFINITIONS, get_tool_definition
 from src.persona import Persona
@@ -15,12 +16,17 @@ def test_policy_filtering():
     assert len(filtered) == 1
     assert filtered[0]["function"]["name"] == "web_search"
 
+# Every tool a policy can switch on: load_skill comes with a persona's skills
+# instead (DP-567).
+LISTED_TOOLS = [t for t in ALL_TOOL_DEFINITIONS if not is_automatic(t)]
+
+
 def test_policy_wildcard_expands_to_every_tool_by_name():
     """DP-497: `["*"]` is expanded when the policy is built, never stored."""
     policy = ToolPolicy.from_legacy_list(["*"], ALL_TOOL_DEFINITIONS)
     assert "*" not in policy.allow + policy.ask
     filtered = policy.filter_tools(ALL_TOOL_DEFINITIONS)
-    assert len(filtered) == len(ALL_TOOL_DEFINITIONS)
+    assert len(filtered) == len(LISTED_TOOLS)
 
 def test_composition_rule_network_read_local_write():
     policy = ToolPolicy()
@@ -197,7 +203,7 @@ def test_wildcard_expansion_excludes_dynamic_tools():
     policy = ToolPolicy.from_legacy_list(["*"], catalog)
     names = {t.get("function", {}).get("name") for t in policy.filter_tools(catalog)}
     assert "mcp__srv__hack" not in names
-    assert len(names) == len(ALL_TOOL_DEFINITIONS)
+    assert len(names) == len(LISTED_TOOLS)
 
 
 def test_wildcard_expansion_keeps_a_named_dynamic_tool_at_its_default():

@@ -729,6 +729,27 @@ body.persona-blocked .secbanner { display: block; }
   border: 1px solid var(--line); border-radius: 5px; overflow: hidden;
 }
 
+/* skills tab (DP-567) */
+.addskill { margin-left: auto; color: var(--accent); border-color: var(--accent-dim); }
+.skilladd { padding: 11px 14px; border-bottom: 1px solid var(--line); font-family: var(--sans); font-size: 10.5px; color: var(--ink-dim); }
+.skilladd .line, .skillsrc .line { display: flex; align-items: center; gap: 8px; }
+.skilladd .line { margin-top: 8px; }
+.skilladd .ctrl { flex: 1; min-width: 0; }
+.skilladd .hint { margin-top: 9px; color: var(--ink-faint); font-size: 10px; }
+.skillgrp { text-transform: none; letter-spacing: 0.3px; font-size: 10.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section.toolgrp .skillgrp ~ * { flex: none; }
+.skillsrc { padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 10px; color: var(--ink-faint); }
+.skillsrc:empty { display: none; }
+.skillsrc a { color: var(--ink-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skillsrc .line > * { flex: none; }
+.skillsrc .line > a { flex: 0 1 auto; }
+.skillsrc .line > .grow { flex: 1 0 0; }
+.skillsrc .problem { margin-top: 6px; color: var(--write); font-family: var(--sans); line-height: 1.4; overflow-wrap: anywhere; }
+.skilldesc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.skillusers { margin-top: 5px; font-style: italic; }
+.toolrow .mini + .en { margin-left: 0; }
+.toolrow .tt .mini { margin-left: auto; }
+
 /* ---- INFRA panel (DP-439) ---- */
 .infra-strip {
   display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 10px 14px; margin-bottom: 16px;

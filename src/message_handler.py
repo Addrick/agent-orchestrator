@@ -16,6 +16,7 @@ from config.global_config import (
 from src.origin import Origin
 from src.persona import Persona
 from src.persona_fields import cli_set_handlers, cli_what_handlers
+from src.tool_policy import is_automatic
 from src.tools.composition import revalidate_persona_security
 from src.utils import model_utils
 from src.utils.model_utils import get_model_list
@@ -469,6 +470,7 @@ class BotLogic:
             f"Execution Mode: {persona.get_execution_mode().name}\n"
             f"Service Bindings: {', '.join(persona.get_service_bindings()) or 'none'}\n"
             f"Enabled Tools: {tools_display}\n"
+            f"Skills: {', '.join(persona.get_skills()) or 'none'}\n"
             f"History Length (Messages): {history_display}\n"
             f"Display Name in Chat: {persona.should_display_name_in_chat()}\n"
             f"Response Token Limit: {persona.get_response_token_limit() or 'default'}\n"
@@ -522,7 +524,7 @@ class BotLogic:
 
     def _what_tools(self, args: List[str], persona: Persona) -> Tuple[str, bool]:
         all_tool_defs = self.tool_manager().get_tool_definitions()
-        all_tool_names = {tool['function']['name'] for tool in all_tool_defs}
+        all_tool_names = {tool['function']['name'] for tool in all_tool_defs if not is_automatic(tool)}
 
         response_lines = ["Available Tools & Status for " + persona.get_name() + ":"]
         if not all_tool_names:
@@ -695,7 +697,7 @@ class BotLogic:
         if len(args) < 2:
             return "Usage: set tools <all|none|tool_name_1> [tool_name_2]... (prefix with - to exclude)", False
 
-        all_tool_defs = self.tool_manager().get_tool_definitions()
+        all_tool_defs = [t for t in self.tool_manager().get_tool_definitions() if not is_automatic(t)]
         available_tool_names = sorted(tool['function']['name'] for tool in all_tool_defs)
         available_set = set(available_tool_names)
 
@@ -900,6 +902,7 @@ class BotLogic:
         lines.append(f"Enabled Tools: {', '.join(enabled) if enabled else 'none'}")
         bindings = persona.get_service_bindings()
         lines.append(f"Service Bindings: {', '.join(bindings) if bindings else 'none'}")
+        lines.append(f"Skills: {', '.join(persona.get_skills()) or 'none'}")
         lines.append(f"History Messages Setting: {persona.get_base_history_messages()}")
         lines.append(f"Response Token Limit: {persona.get_response_token_limit() or 'default'}")
         lines.append(

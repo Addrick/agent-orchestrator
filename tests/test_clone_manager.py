@@ -36,7 +36,7 @@ def test_fresh_clone_then_fetch(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=None):
+    def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=None, env=None):
         calls.append(cmd)
         if cmd[:3] == ["git", "remote", "get-url"]:
             return _ok("https://example.test/derpr.git\n")
@@ -382,7 +382,7 @@ def test_lock_serializes_concurrent_base_prep(tmp_path, monkeypatch):
     in_critical = {"count": 0, "max": 0}
     barrier_lock = threading.Lock()
 
-    def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=None):
+    def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=None, env=None):
         with barrier_lock:
             in_critical["count"] += 1
             in_critical["max"] = max(in_critical["max"], in_critical["count"])

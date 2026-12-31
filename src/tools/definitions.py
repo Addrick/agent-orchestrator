@@ -18,6 +18,7 @@ from src.tools.tool_defs import (
     PROPOSAL_TOOLS,
     NOTIFY_TOOLS,
     COMPUTE_TOOLS,
+    SKILL_TOOLS,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ when present, runtime ORs its result with `irreversible`.
 ALL_TOOL_DEFINITIONS: List[Dict[str, Any]] = (
     SEARCH_TOOLS + ZAMMAD_TOOLS + AGENT_TOOLS + MEMORY_TOOLS + FIXR_TOOLS + VOICE_TOOLS
     + PROXMOX_TOOLS + HUGGINGFACE_TOOLS + STAGR_TOOLS + MCP_TOOLS + PROPOSAL_TOOLS
-    + NOTIFY_TOOLS + COMPUTE_TOOLS
+    + NOTIFY_TOOLS + COMPUTE_TOOLS + SKILL_TOOLS
 )
 
 
