@@ -65,6 +65,11 @@ class TextEngine:
     }
 
     def __init__(self) -> None:
+        # Told the prompt size a server reports with its reply (DP-565):
+        # (persona_name, model_name, history_object, tools, prompt_tokens).
+        # Set by ChatSystem; the engine does not know what is done with it.
+        self.on_prompt_usage: Optional[Callable[..., None]] = None
+
         # --- Lazy-loaded clients ---
         # OpenAIProvider (providers.openai) lazily fills this cache slot, and
         # LocalProvider (providers.local) the local server's (DP-417).
@@ -230,6 +235,8 @@ class TextEngine:
         image-support handling, provider routing, rate limiting, the
         empty-response retry loop, and 429 model fallback — emitting the
         unified event shape (api_payload → text_delta* → [tool_calls] → done).
+        A provider may also emit `{"type": "usage", "prompt_tokens": n}` before
+        `done`; it goes to `on_prompt_usage` and is not passed on (DP-565).
 
         Events pass through as true token deltas with one safeguard: nothing
         is emitted for an attempt until it produces real content (cumulative
@@ -280,10 +287,18 @@ class TextEngine:
                         local_inference_config=local_inference_config,
                     )
                     async for ev in stream:
+                        etype = ev.get("type")
+                        if etype == "usage":
+                            # Ends here: no consumer of the stream sees it.
+                            if self.on_prompt_usage is not None:
+                                self.on_prompt_usage(
+                                    persona_config.get("persona_name"), persona_config.get("model_name"),
+                                    history_object, tools, ev["prompt_tokens"],
+                                )
+                            continue
                         if committed:
                             yield ev
                             continue
-                        etype = ev.get("type")
                         if one_shot:
                             # Buffer the entire attempt; validity is judged
                             # on the complete result after the stream ends.

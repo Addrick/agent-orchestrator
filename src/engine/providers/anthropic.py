@@ -159,6 +159,12 @@ async def stream_anthropic(
         raise LLMCommunicationError("An unexpected error occurred with the Anthropic API.",
                                     api_payload=api_params) from e
 
+    # Cached prompt tokens are reported apart from `input_tokens`.
+    counts = [getattr(response.usage, name, None) for name in
+              ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+    if isinstance(counts[0], int):
+        yield {"type": "usage", "prompt_tokens": sum(c for c in counts if isinstance(c, int))}
+
     if tool_calls is not None:
         yield {"type": "tool_calls", "calls": tool_calls}
         yield {"type": "done", "full_text": ""}

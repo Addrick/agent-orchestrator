@@ -397,6 +397,12 @@ async def stream_google(
         raise LLMCommunicationError(f"An error occurred with Google API: {e}",
                                     api_payload=api_params_for_dumping, rate_limited=rate_limited) from e
 
+    for chunk in reversed(chunks):
+        prompt_tokens = getattr(getattr(chunk, "usage_metadata", None), "prompt_token_count", None)
+        if isinstance(prompt_tokens, int):
+            yield {"type": "usage", "prompt_tokens": prompt_tokens}
+            break
+
     result, _ = parse_google_response(
         accumulate_google_chunks(chunks), api_params_for_dumping
     )

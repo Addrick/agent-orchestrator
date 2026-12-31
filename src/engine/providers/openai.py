@@ -183,10 +183,15 @@ async def stream_chat_completions(
     saw_reasoning = False
     # index → {"id", "name", "arguments"} accumulated across delta chunks
     raw_calls: Dict[int, Dict[str, Any]] = {}
+    prompt_tokens: Any = None
     stream: Any = None
     try:
-        stream = await client.chat.completions.create(**api_params, stream=True)
+        stream = await client.chat.completions.create(
+            **api_params, stream=True, stream_options={"include_usage": True},
+        )
         async for chunk in stream:
+            # Sent in a last chunk that has no choices.
+            prompt_tokens = getattr(getattr(chunk, "usage", None), "prompt_tokens", None) or prompt_tokens
             choices = getattr(chunk, "choices", None)
             if not choices:
                 continue
@@ -229,6 +234,8 @@ async def stream_chat_completions(
         if stream is not None:
             await stream.close()
 
+    if isinstance(prompt_tokens, int):
+        yield {"type": "usage", "prompt_tokens": prompt_tokens}
     if raw_calls:
         # Reuse the one parser: wrap accumulated fragments in the same
         # attribute shape the SDK's non-streaming message objects expose.

@@ -256,6 +256,8 @@ class ChatSystem:
             persona_lookup=lambda name: self.personas.get(name),
             embedding_service=embedding_service,
         )
+        # DP-565: the prompt sizes servers report correct the prompt budget.
+        self.text_engine.on_prompt_usage = self.request_builder.prompt_calibration.record
         self._services: Dict[str, ServiceIntegration] = {}
         self._embedding_service: Optional[EmbeddingService] = embedding_service
         # DP-495: stops `run_retain_maintenance` at its next checkpoint.

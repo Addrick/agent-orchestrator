@@ -334,8 +334,9 @@ RETAIN_CONTEXT_TAIL_CHARS = 500
 
 # Total per-persona context budget (prompt + reserved response). Same semantic
 # as KoboldCPP's `max_context_length`. Old persona configs without the field
-# default here.
-DEFAULT_MAX_CONTEXT_TOKENS = 131072
+# default here. Under the 262144 most models are served with, because one turn's
+# tool calls keep adding to the prompt after it was cut to fit.
+DEFAULT_MAX_CONTEXT_TOKENS = 256000
 
 # API Error Handling
 EMPTY_RESPONSE_RETRIES = 3

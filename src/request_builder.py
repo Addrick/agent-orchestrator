@@ -25,6 +25,7 @@ from src.memory.backend.base import MemoryBackend, MemoryHit
 from src.memory.context_budget import (
     drop_orphaned_tool_head, message_tokens, plan_block_cut, truncate_messages_to_budget,
 )
+from src.memory.prompt_calibration import PromptCalibration
 from src.memory.memory_manager import MemoryManager
 from src.memory.retain_blocks import RetainScope, legacy_window, retain_scope
 from src.memory.scope_tags import recall_scope_tags
@@ -202,6 +203,8 @@ class RequestBuilder:
         # map post-construction (tests, live persona reloads) stay visible.
         self.persona_lookup = persona_lookup
         self.embedding_service = embedding_service
+        # Taught by the engine's replies (ChatSystem connects the two).
+        self.prompt_calibration = PromptCalibration()
         # OrderedDict (not defaultdict) so eviction order is well-defined and
         # the map stays bounded — see set_conversation_taint.
         self.conversation_taints: "OrderedDict[Tuple[str, str, str, Optional[str]], bool]" = OrderedDict()
@@ -469,14 +472,18 @@ class RequestBuilder:
         )
         return window
 
-    @staticmethod
-    def prompt_budget(persona: Persona,
+    def prompt_budget(self, persona: Persona,
                       local_inference_config: Optional[Dict[str, Any]] = None) -> int:
-        """Tokens the prompt may use: the context minus the reply's reserve.
+        """Tokens the history may use: the context minus the reply's reserve,
+        in the units of `message_tokens`. `prompt_calibration` converts it from
+        real tokens and takes off the system prompt and tool definitions.
         A portal's per-request `max_context_length` overrides the persona's."""
         ctx_limit = (local_inference_config or {}).get("max_context_length") \
             or persona.get_max_context_tokens()
-        return int(ctx_limit) - persona.get_response_token_limit()
+        return self.prompt_calibration.history_budget(
+            persona.get_name(), persona.get_model_name(),
+            int(ctx_limit) - persona.get_response_token_limit(),
+        )
 
     def plan_window_cut(self, persona: Persona, window: HistoryWindow, *, budget: int,
                         fixed_tokens: int, trigger: bool) -> Optional[int]:
